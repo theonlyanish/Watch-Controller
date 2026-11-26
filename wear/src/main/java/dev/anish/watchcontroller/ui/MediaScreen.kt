@@ -63,7 +63,7 @@ import dev.anish.watchcontroller.output.Output
 import kotlin.math.abs
 
 @Composable
-fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
+fun MediaScreen(state: LinkState, sensors: SensorSource, onHosts: () -> Unit, onPointer: () -> Unit) {
     val haptics = rememberHaptics()
     val ctx = LocalContext.current
 
@@ -91,14 +91,13 @@ fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
     // Volume knob: hold anywhere off the buttons and roll the wrist. Steps arrive on the sensor
     // thread; Output and Haptics are both safe to call from there.
     var knobHeld by remember { mutableStateOf(false) }
-    val sensors = remember { SensorSource(ctx) }
     val clutch = remember {
         Clutch(sensors) { steps ->
             repeat(abs(steps)) { if (Output.volumeStep(ctx, up = steps > 0)) haptics.tick() }
         }
     }
     DisposableEffect(Unit) {
-        onDispose { clutch.release(); sensors.close() }
+        onDispose { clutch.release() }
     }
     val knob = Modifier.pointerInput(Unit) {
         awaitEachGesture {
@@ -256,8 +255,13 @@ fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
                         Icon(painterResource(R.drawable.ic_volume_up), "Volume up")
                     }
                 }
-                IconButton(onClick = onHosts) {
-                    Icon(painterResource(R.drawable.ic_bluetooth), "Computers")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconButton(onClick = onHosts) {
+                        Icon(painterResource(R.drawable.ic_bluetooth), "Computers")
+                    }
+                    IconButton(onClick = onPointer) {
+                        Icon(painterResource(R.drawable.ic_mouse), "Pointer mode")
+                    }
                 }
             }
         }

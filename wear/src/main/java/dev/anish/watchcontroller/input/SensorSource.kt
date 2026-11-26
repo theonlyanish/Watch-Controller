@@ -25,11 +25,24 @@ class SensorSource(ctx: Context) {
     private val gyro: Sensor? = manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val thread = HandlerThread("sensors").apply { start() }
     private val handler = Handler(thread.looper)
+    private val gravitySensor: Sensor? = manager.getDefaultSensor(Sensor.TYPE_GRAVITY)
     private val listeners = CopyOnWriteArraySet<GyroListener>()
     private var registered = false
 
+    /**
+     * Latest gravity reading in device coordinates, pointing up (a face-up watch reads +z), or
+     * null until the first sample / on a watch without a gravity sensor. Read on the sensor
+     * thread, where gyro samples arrive, so it is always the freshest value for that sample.
+     */
+    var gravity: FloatArray? = null
+        private set
+
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(e: SensorEvent) {
+            if (e.sensor.type == Sensor.TYPE_GRAVITY) {
+                gravity = floatArrayOf(e.values[0], e.values[1], e.values[2])
+                return
+            }
             val x = e.values[0]; val y = e.values[1]; val z = e.values[2]
             for (l in listeners) l.onGyro(e.timestamp, x, y, z)
         }
@@ -45,7 +58,10 @@ class SensorSource(ctx: Context) {
     fun add(l: GyroListener): Boolean {
         val g = gyro ?: return false
         listeners += l
-        if (!registered) registered = manager.registerListener(sensorListener, g, Tunables.GYRO_PERIOD_US, handler)
+        if (!registered) {
+            registered = manager.registerListener(sensorListener, g, Tunables.GYRO_PERIOD_US, handler)
+            gravitySensor?.let { manager.registerListener(sensorListener, it, Tunables.GYRO_PERIOD_US, handler) }
+        }
         return registered
     }
 
@@ -55,6 +71,7 @@ class SensorSource(ctx: Context) {
         if (listeners.isEmpty() && registered) {
             manager.unregisterListener(sensorListener)
             registered = false
+            gravity = null
         }
     }
 
@@ -63,6 +80,7 @@ class SensorSource(ctx: Context) {
         listeners.clear()
         if (registered) manager.unregisterListener(sensorListener)
         registered = false
+        gravity = null
         thread.quitSafely()
     }
 }

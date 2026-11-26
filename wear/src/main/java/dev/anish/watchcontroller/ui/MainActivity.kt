@@ -28,12 +28,17 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import dev.anish.watchcontroller.hid.HidLink
 import dev.anish.watchcontroller.hid.HidService
+import dev.anish.watchcontroller.input.SensorSource
 
-// One activity, two screens:
-//   media   play/pause and volume, crown = volume (start destination)
-//   hosts   pick a paired computer, make the watch discoverable, stop
+// One activity, three screens:
+//   media    play/pause, volume, knob, flick, crown = volume (start destination)
+//   pointer  air mouse: hold + move to point, tap to click
+//   hosts    pick a paired computer, make the watch discoverable, stop
 class MainActivity : ComponentActivity() {
     private var permitted by mutableStateOf(false)
 
@@ -67,9 +72,21 @@ class MainActivity : ComponentActivity() {
 private fun ControllerApp(onQuit: () -> Unit) {
     val nav = rememberSwipeDismissableNavController()
     val state by HidLink.state.collectAsState()
+    // One gyro source for every screen; it only runs while some screen has a listener on it.
+    val ctx = LocalContext.current
+    val sensors = remember { SensorSource(ctx) }
+    DisposableEffect(Unit) { onDispose { sensors.close() } }
+
     SwipeDismissableNavHost(navController = nav, startDestination = "media") {
         composable("media") {
-            MediaScreen(state, onHosts = { nav.navigate("hosts") })
+            MediaScreen(
+                state, sensors,
+                onHosts = { nav.navigate("hosts") },
+                onPointer = { nav.navigate("pointer") { launchSingleTop = true } },
+            )
+        }
+        composable("pointer") {
+            PointerScreen(state, sensors, onMedia = { nav.popBackStack() })
         }
         composable("hosts") {
             HostPickerScreen(

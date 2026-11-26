@@ -241,6 +241,29 @@ object HidLink {
         }
     }
 
+    /**
+     * One relative mouse report, sent immediately on the caller's thread (the gyro thread for
+     * the pointer). Bypasses [sender] so cursor motion never waits behind a key's hold time.
+     */
+    fun mouse(buttons: Int, dx: Int, dy: Int, wheel: Int = 0): Boolean {
+        val d = connected ?: return false
+        val h = hid ?: return false
+        return h.sendReport(d, HidDescriptor.ID_MOUSE, HidDescriptor.mouse(buttons, dx, dy, wheel))
+    }
+
+    /** Left click: press, hold, release. False when no computer is connected. */
+    fun click(): Boolean {
+        if (connected == null) return false
+        sender.execute {
+            mouse(BUTTON_LEFT, 0, 0)
+            Thread.sleep(Tunables.KEY_HOLD_MS)
+            mouse(0, 0, 0)
+        }
+        return true
+    }
+
+    const val BUTTON_LEFT = 0x01
+
     private fun tapNow(usage: Int) {
         val d = connected ?: return
         val h = hid ?: return

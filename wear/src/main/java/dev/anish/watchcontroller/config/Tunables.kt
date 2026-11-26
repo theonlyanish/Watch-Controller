@@ -81,6 +81,26 @@ object Tunables {
     /** The opposite direction stays locked this long, so the return stroke can't counter-fire. */
     const val FLICK_LOCK_MS = 900L
 
+    // ---- air pointer ----------------------------------------------------------------------
+
+    /**
+     * Mouse counts per radian of wrist rotation (fixed gain for now; an acceleration
+     * curve comes later). 2400 means about 45 degrees crosses a 1920-count screen with
+     * Windows' pointer acceleration; 1500 felt a bit slow on the wrist.
+     */
+    const val POINTER_GAIN = 2400f
+
+    /**
+     * Signs for cursor x and y, applied to room-frame yaw and pitch (see WorldRates): yaw is
+     * positive when the hand swings left and pitch when it tips down, so x = -yaw, y = +pitch.
+     * Confirmed on the wrist: swinging right moved the cursor right, tipping down moved it down.
+     */
+    const val POINTER_X_SIGN = -1f
+    const val POINTER_Y_SIGN = 1f
+
+    /** A touch shorter than this is a click; longer, and the cursor follows the wrist. */
+    const val POINTER_TAP_MS = 180L
+
     /** Gyro sample period while the clutch is held, microseconds (100 Hz). */
     const val GYRO_PERIOD_US = 10_000
 }

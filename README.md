@@ -56,3 +56,12 @@ wear/src/main/java/dev/anish/watchcontroller/
   config/    tunables
   ui/        activity and screens
 ```
+
+## Controls
+
+**Media screen** (start): play/pause and volume buttons; crown = volume; double pinch =
+play/pause; hold an empty area and roll the wrist = volume knob; flick the forearm out/in =
+next/previous track. Wrist turn doesn't exit.
+
+**Pointer screen** (mouse icon): hold anywhere and move the hand to move the cursor; tap to
+left-click. Needs a connected computer. Music-note icon or swipe back returns to media.
