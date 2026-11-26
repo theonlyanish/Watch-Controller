@@ -30,7 +30,18 @@ import androidx.wear.compose.material3.Text
 import dev.anish.watchcontroller.R
 import dev.anish.watchcontroller.config.Tunables
 import dev.anish.watchcontroller.feedback.rememberHaptics
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import dev.anish.watchcontroller.input.Clutch
+import dev.anish.watchcontroller.input.SensorSource
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.wear.compose.material3.onehandedgesture.OneHandedGestureAction
@@ -72,6 +83,45 @@ fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
         .focusRequester(focus)
         .focusable()
 
+    // Volume knob: hold anywhere off the buttons and roll the wrist. Steps arrive on the sensor
+    // thread; Output and Haptics are both safe to call from there.
+    var knobHeld by remember { mutableStateOf(false) }
+    val sensors = remember { SensorSource(ctx) }
+    val clutch = remember {
+        Clutch(sensors) { steps ->
+            repeat(abs(steps)) { if (Output.volumeStep(ctx, up = steps > 0)) haptics.tick() }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { clutch.release(); sensors.close() }
+    }
+    val knob = Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            // Final pass: the buttons have had their turn, so a press on one is already consumed.
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+            if (down.isConsumed || !clutch.engage()) return@awaitEachGesture
+            suspend fun AwaitPointerEventScope.awaitAllUp() {
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Final)
+                } while (event.changes.any { it.pressed })
+            }
+            try {
+                // The gyro starts at once so no roll is lost, but the clutch only counts as
+                // engaged (click, status) once the finger has stayed down. A brief touch, or the
+                // bounce as a finger lifts, ends silently.
+                val lifted = withTimeoutOrNull(Tunables.CLUTCH_CONFIRM_MS) { awaitAllUp(); true }
+                if (lifted == null) {
+                    knobHeld = true
+                    haptics.click()
+                    awaitAllUp()
+                }
+            } finally {
+                clutch.release()
+                knobHeld = false
+            }
+        }
+    }
+
     // One-handed gestures (Wear OS 7+; the library no-ops on older watches, leaving the buttons).
     // Double pinch = the play/pause button. Wrist turn is claimed with a no-op so a flick (the
     // next/previous gesture) never backs out of the app.
@@ -93,6 +143,7 @@ fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
             Modifier
                 .fillMaxSize()
                 .then(crown)
+                .then(knob)
                 .oneHandedGesture(
                     gestureConfiguration = wristTurnConfig,
                     onGestureLabel = null,
@@ -107,7 +158,11 @@ fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
                 // Says where the buttons go: the computer's name, or the watch's own media.
                 // Link problems are shown on the Computers screen.
                 Text(
-                    if (state is LinkState.Connected) state.host.name else "Watch media",
+                    when {
+                        knobHeld -> "Roll to change volume"
+                        state is LinkState.Connected -> state.host.name
+                        else -> "Watch media"
+                    },
                     modifier = Modifier.padding(horizontal = 36.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

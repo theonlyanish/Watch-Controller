@@ -22,4 +22,33 @@ object Tunables {
      * until one comfortable notch of travel equals one step.
      */
     const val CROWN_PX_PER_STEP = 60f
+
+    // ---- clutched volume knob (hold screen + roll wrist) ------------------------------------
+
+    /** A touch counts as a clutch hold (click, status) only after staying down this long. */
+    const val CLUTCH_CONFIRM_MS = 120L
+
+    /** Wrist roll per volume step, degrees. */
+    const val KNOB_DEG_PER_STEP = 15f
+
+    /** Extra margin past each half-detent boundary, as a fraction of a detent. */
+    const val KNOB_HYSTERESIS = 0.15f
+
+    /** A crossing must hold this long (or be followed by another) before it is sent. */
+    const val KNOB_SETTLE_MS = 60L
+
+    /**
+     * Gyro axis that measures wrist roll (0 = x, 1 = y, 2 = z) and the sign that makes a
+     * clockwise roll positive. X runs along the forearm; confirmed on Pixel Watch 4 worn on the
+     * wrist (a clockwise roll logged +117 deg on x, under 25 deg on y and z).
+     */
+    const val KNOB_AXIS = 0
+    const val KNOB_SIGN = 1f
+
+    /** One Euro on the roll angle (degrees). */
+    const val KNOB_MIN_CUTOFF_HZ = 1.0
+    const val KNOB_BETA = 0.02
+
+    /** Gyro sample period while the clutch is held, microseconds (100 Hz). */
+    const val GYRO_PERIOD_US = 10_000
 }
