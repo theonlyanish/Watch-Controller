@@ -1,5 +1,6 @@
 package dev.anish.watchcontroller.ui
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,8 +9,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -22,10 +28,13 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import dev.anish.watchcontroller.R
+import dev.anish.watchcontroller.config.Tunables
 import dev.anish.watchcontroller.feedback.rememberHaptics
 import dev.anish.watchcontroller.hid.Consumer
 import dev.anish.watchcontroller.hid.HidLink
 import dev.anish.watchcontroller.hid.LinkState
+import dev.anish.watchcontroller.input.DetentAccumulator
+import kotlin.math.abs
 
 @Composable
 fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
@@ -35,8 +44,29 @@ fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
         if (HidLink.tap(usage)) haptics.click() else haptics.fail()
     }
 
+    // Crown = volume. Each detent that is accepted sends one step and one tick; detents dropped
+    // by the queue cap give no tick, so tick count always equals steps sent.
+    val detents = remember { DetentAccumulator(Tunables.CROWN_PX_PER_STEP) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val crown = Modifier
+        .onRotaryScrollEvent { e ->
+            val steps = detents.add(e.verticalScrollPixels)
+            if (steps != 0) {
+                if (!HidLink.isConnected) {
+                    detents.reset()
+                    haptics.fail()
+                } else repeat(abs(steps)) {
+                    if (HidLink.volumeStep(up = steps > 0)) haptics.tick()
+                }
+            }
+            true
+        }
+        .focusRequester(focus)
+        .focusable()
+
     ScreenScaffold {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().then(crown), contentAlignment = Alignment.Center) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
