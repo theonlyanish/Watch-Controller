@@ -40,7 +40,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import android.util.Log
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.anish.watchcontroller.input.Clutch
+import dev.anish.watchcontroller.input.FlickDetector
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import dev.anish.watchcontroller.input.SensorSource
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
@@ -122,6 +127,53 @@ fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
         }
     }
 
+    // Wrist flick right/left = next/previous. Listens only while this screen is resumed (screen
+    // on, app in front) and stands down while the knob is held, since a knob roll isn't a flick.
+    val scope = rememberCoroutineScope()
+    var flickLabel by remember { mutableStateOf<String?>(null) }
+    var flickLabelJob by remember { mutableStateOf<Job?>(null) }
+    val flick = remember {
+        FlickDetector(
+            thresholdRad = Tunables.FLICK_THRESHOLD_RAD_S,
+            rearmRad = Tunables.FLICK_REARM_RAD_S,
+            minSweepRad = Math.toRadians(Tunables.FLICK_MIN_SWEEP_DEG.toDouble()).toFloat(),
+            dominance = Tunables.FLICK_DOMINANCE,
+            windowNanos = Tunables.FLICK_WINDOW_MS * 1_000_000,
+            cooldownNanos = Tunables.FLICK_COOLDOWN_MS * 1_000_000,
+            lockNanos = Tunables.FLICK_LOCK_MS * 1_000_000,
+            sign = Tunables.FLICK_SIGN,
+            onEpisode = { peak, sweep, ratio, fired ->
+                if (abs(peak) >= 3f) Log.d(
+                    "Flick",
+                    "motion peak=${"%.1f".format(peak)} rad/s sweep=${Math.toDegrees(sweep.toDouble()).toInt()} deg " +
+                        "yaw/other=${"%.1f".format(ratio)} fired=$fired",
+                )
+            },
+        )
+    }
+    LifecycleResumeEffect(Unit) {
+        val listener = SensorSource.GyroListener { t, x, y, z ->
+            if (clutch.isEngaged) {
+                flick.reset()
+                return@GyroListener
+            }
+            val axes = floatArrayOf(x, y, z)
+            val others = axes.filterIndexed { i, _ -> i != Tunables.FLICK_AXIS }
+            val dir = flick.update(t, others[0], others[1], axes[Tunables.FLICK_AXIS])
+            if (dir != 0) scope.launch {
+                send(if (dir > 0) Consumer.NEXT else Consumer.PREVIOUS)
+                flickLabel = if (dir > 0) "Next ›" else "‹ Previous"
+                flickLabelJob?.cancel()
+                flickLabelJob = launch { delay(900); flickLabel = null }
+            }
+        }
+        sensors.add(listener)
+        onPauseOrDispose {
+            sensors.remove(listener)
+            sensors.post { flick.reset() }
+        }
+    }
+
     // One-handed gestures (Wear OS 7+; the library no-ops on older watches, leaving the buttons).
     // Double pinch = the play/pause button. Wrist turn is claimed with a no-op so a flick (the
     // next/previous gesture) never backs out of the app.
@@ -136,7 +188,6 @@ fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
     )
     val pinchHint = remember { OneHandedGestureClickIndicatorState() }
     val playInteraction = remember { MutableInteractionSource() }
-    val scope = rememberCoroutineScope()
 
     ScreenScaffold {
         Box(
@@ -160,6 +211,7 @@ fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
                 Text(
                     when {
                         knobHeld -> "Roll to change volume"
+                        flickLabel != null -> flickLabel!!
                         state is LinkState.Connected -> state.host.name
                         else -> "Watch media"
                     },

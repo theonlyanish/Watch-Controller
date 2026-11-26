@@ -8,10 +8,12 @@ import android.hardware.SensorManager
 import android.os.Handler
 import android.os.HandlerThread
 import dev.anish.watchcontroller.config.Tunables
+import java.util.concurrent.CopyOnWriteArraySet
 
 /**
- * Gyroscope samples on a dedicated thread, only while something is listening. Sensors never run
- * in the background, so battery cost is limited to the moments a gesture is held.
+ * Gyroscope samples on a dedicated thread, fanned out to any number of listeners. The sensor
+ * only runs while at least one listener is attached, and listeners only attach while the
+ * media screen is in front, so there is no background battery cost.
  */
 class SensorSource(ctx: Context) {
     fun interface GyroListener {
@@ -23,31 +25,44 @@ class SensorSource(ctx: Context) {
     private val gyro: Sensor? = manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val thread = HandlerThread("sensors").apply { start() }
     private val handler = Handler(thread.looper)
-    private var listener: SensorEventListener? = null
+    private val listeners = CopyOnWriteArraySet<GyroListener>()
+    private var registered = false
+
+    private val sensorListener = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            val x = e.values[0]; val y = e.values[1]; val z = e.values[2]
+            for (l in listeners) l.onGyro(e.timestamp, x, y, z)
+        }
+        override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
+    }
 
     val hasGyro get() = gyro != null
 
     /** Runs [block] on the sensor thread, ordered with sample delivery. */
     fun post(block: () -> Unit) = handler.post(block)
 
-    fun startGyro(l: GyroListener): Boolean {
+    @Synchronized
+    fun add(l: GyroListener): Boolean {
         val g = gyro ?: return false
-        stopGyro()
-        val sel = object : SensorEventListener {
-            override fun onSensorChanged(e: SensorEvent) = l.onGyro(e.timestamp, e.values[0], e.values[1], e.values[2])
-            override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
+        listeners += l
+        if (!registered) registered = manager.registerListener(sensorListener, g, Tunables.GYRO_PERIOD_US, handler)
+        return registered
+    }
+
+    @Synchronized
+    fun remove(l: GyroListener) {
+        listeners -= l
+        if (listeners.isEmpty() && registered) {
+            manager.unregisterListener(sensorListener)
+            registered = false
         }
-        listener = sel
-        return manager.registerListener(sel, g, Tunables.GYRO_PERIOD_US, handler)
     }
 
-    fun stopGyro() {
-        listener?.let { manager.unregisterListener(it) }
-        listener = null
-    }
-
+    @Synchronized
     fun close() {
-        stopGyro()
+        listeners.clear()
+        if (registered) manager.unregisterListener(sensorListener)
+        registered = false
         thread.quitSafely()
     }
 }

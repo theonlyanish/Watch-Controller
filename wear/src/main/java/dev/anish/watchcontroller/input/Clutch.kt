@@ -31,7 +31,10 @@ class Clutch(private val sensors: SensorSource, private val onSteps: (Int) -> Un
 
     @Volatile private var engaged = false
 
-    val available get() = sensors.hasGyro
+    /** True from touch-down to release; other gyro gestures stand down meanwhile. */
+    val isEngaged get() = engaged
+
+    private val listener = SensorSource.GyroListener(::onGyro)
 
     fun engage(): Boolean {
         if (!sensors.hasGyro) return false
@@ -41,13 +44,13 @@ class Clutch(private val sensors: SensorSource, private val onSteps: (Int) -> Un
             filter.reset(); mapper.reset()
         }
         engaged = true
-        return sensors.startGyro(::onGyro)
+        return sensors.add(listener)
     }
 
     fun release() {
         if (!engaged) return
         engaged = false
-        sensors.stopGyro()
+        sensors.remove(listener)
         sensors.post {
             val deg = angleRad.map { Math.toDegrees(it).toInt() }
             val ms = if (samples > 1) (lastT - engagedAt) / 1_000_000 else 0

@@ -49,6 +49,38 @@ object Tunables {
     const val KNOB_MIN_CUTOFF_HZ = 1.0
     const val KNOB_BETA = 0.02
 
+    // ---- wrist flick (previous / next) -----------------------------------------------------
+
+    /**
+     * Gyro axis for a left/right flick: z, out of the watch face (yaw). A different motion from
+     * the system wrist turn, which is roll about x. Sign makes a flick to the right positive:
+     * on the wrist, right flicks started with positive z (first test sent "previous" with -1).
+     */
+    const val FLICK_AXIS = 2
+    const val FLICK_SIGN = 1f
+
+    /**
+     * Yaw rate that counts as a flick, rad/s (4.5 rad/s is about 260 deg/s). First wrist test:
+     * deliberate flicks peaked 4.3-10, ordinary arm movement 3.1-4.3.
+     */
+    const val FLICK_THRESHOLD_RAD_S = 4.5f
+
+    /** Rate the wrist must drop below before the next flick can fire. */
+    const val FLICK_REARM_RAD_S = 1.5f
+
+    /** Yaw swept in the last [FLICK_WINDOW_MS] in the flick's direction, degrees. */
+    const val FLICK_MIN_SWEEP_DEG = 20f
+    const val FLICK_WINDOW_MS = 200L
+
+    /** Yaw must beat the larger of roll and pitch by this factor. */
+    const val FLICK_DOMINANCE = 1.3f
+
+    /** Nothing fires for this long after a flick. */
+    const val FLICK_COOLDOWN_MS = 500L
+
+    /** The opposite direction stays locked this long, so the return stroke can't counter-fire. */
+    const val FLICK_LOCK_MS = 900L
+
     /** Gyro sample period while the clutch is held, microseconds (100 Hz). */
     const val GYRO_PERIOD_US = 10_000
 }
