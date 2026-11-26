@@ -244,9 +244,10 @@ object HidLink {
     private fun tapNow(usage: Int) {
         val d = connected ?: return
         val h = hid ?: return
-        h.sendReport(d, HidDescriptor.ID_CONSUMER, HidDescriptor.consumer(usage))
+        val down = h.sendReport(d, HidDescriptor.ID_CONSUMER, HidDescriptor.consumer(usage))
         Thread.sleep(Tunables.KEY_HOLD_MS)
-        h.sendReport(d, HidDescriptor.ID_CONSUMER, HidDescriptor.consumer(0))
+        val up = h.sendReport(d, HidDescriptor.ID_CONSUMER, HidDescriptor.consumer(0))
+        Log.d(TAG, "consumer 0x%X down=%b up=%b".format(usage, down, up))
         Thread.sleep(Tunables.KEY_GAP_MS)
     }
 

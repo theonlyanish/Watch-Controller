@@ -28,6 +28,24 @@ the computer first, then pair again. Computers cache the HID descriptor at pairi
 
 After that, opening the app reconnects to the last computer. Switch computers from the list.
 
+### Windows: turn off the watch's audio services
+
+Windows also adds the watch as a Bluetooth headset (Hands-Free, A2DP, AVRCP). It then sends
+volume keys from the watch to the watch's own headset volume instead of the speakers, and may
+make the watch the default communications device for calls. Once per PC:
+
+Control Panel → Devices and Printers → right-click Pixel Watch 4 → Properties → Services →
+untick everything except **Drivers for keyboard, mice, etc (HID)** and **WearableBt**:
+Advanced Audio Source, Handsfree Telephony, Handsfree Telephony Gateway, Remote Control and
+Remotely Controllable Device. Windows names these from the watch's side.
+
+## Away from the computer
+
+The buttons and crown follow the connection. With a computer connected they control it. With
+none (away from home, or the PC is off) they control the watch's own media: its player, or the
+phone and earbuds through Wear OS media controls. The status line says which: the computer's
+name, or "Watch media".
+
 ## Layout
 
 ```

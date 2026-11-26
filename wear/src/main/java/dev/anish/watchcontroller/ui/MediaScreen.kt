@@ -30,18 +30,21 @@ import androidx.wear.compose.material3.Text
 import dev.anish.watchcontroller.R
 import dev.anish.watchcontroller.config.Tunables
 import dev.anish.watchcontroller.feedback.rememberHaptics
+import androidx.compose.ui.platform.LocalContext
 import dev.anish.watchcontroller.hid.Consumer
-import dev.anish.watchcontroller.hid.HidLink
 import dev.anish.watchcontroller.hid.LinkState
 import dev.anish.watchcontroller.input.DetentAccumulator
+import dev.anish.watchcontroller.output.Output
 import kotlin.math.abs
 
 @Composable
 fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
     val haptics = rememberHaptics()
+    val ctx = LocalContext.current
 
+    // Computer when connected, otherwise the watch's own media (phone / earbuds). See Output.
     fun send(usage: Int) {
-        if (HidLink.tap(usage)) haptics.click() else haptics.fail()
+        if (Output.tap(ctx, usage)) haptics.click() else haptics.fail()
     }
 
     // Crown = volume. Each detent that is accepted sends one step and one tick; detents dropped
@@ -52,13 +55,8 @@ fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
     val crown = Modifier
         .onRotaryScrollEvent { e ->
             val steps = detents.add(e.verticalScrollPixels)
-            if (steps != 0) {
-                if (!HidLink.isConnected) {
-                    detents.reset()
-                    haptics.fail()
-                } else repeat(abs(steps)) {
-                    if (HidLink.volumeStep(up = steps > 0)) haptics.tick()
-                }
+            repeat(abs(steps)) {
+                if (Output.volumeStep(ctx, up = steps > 0)) haptics.tick()
             }
             true
         }
@@ -71,8 +69,10 @@ fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                // Says where the buttons go: the computer's name, or the watch's own media.
+                // Link problems are shown on the Computers screen.
                 Text(
-                    statusText(state),
+                    if (state is LinkState.Connected) state.host.name else "Watch media",
                     modifier = Modifier.padding(horizontal = 36.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
