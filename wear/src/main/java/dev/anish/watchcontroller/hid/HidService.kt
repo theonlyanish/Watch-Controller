@@ -1,0 +1,364 @@
+package dev.anish.watchcontroller.hid
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothHidDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.wear.ongoing.OngoingActivity
+import dev.anish.watchcontroller.R
+import dev.anish.watchcontroller.config.Tunables
+import dev.anish.watchcontroller.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.sign
+
+sealed interface LinkState {
+    data object Off : LinkState
+    data object NoPermission : LinkState
+    data object BluetoothOff : LinkState
+    data object Starting : LinkState
+    data class Failed(val reason: String) : LinkState
+    /** Registered as a HID device, no computer connected. */
+    data object Ready : LinkState
+    data class Connecting(val host: Host) : LinkState
+    data class Connected(val host: Host) : LinkState
+}
+
+/**
+ * The watch's single HID Device registration and its link to one computer.
+ *
+ * Threading: registration state is confined to [io] (framework callbacks are hopped onto it).
+ * Reports go out on [sender], which may sleep between press and release without stalling
+ * callbacks. [hid] and [connected] are volatile so the sender can read them.
+ */
+@SuppressLint("MissingPermission") // start() checks BLUETOOTH_CONNECT before touching anything
+object HidLink {
+    private const val TAG = "HidLink"
+
+    private val _state = MutableStateFlow<LinkState>(LinkState.Off)
+    val state: StateFlow<LinkState> = _state
+
+    private val io = Executors.newSingleThreadScheduledExecutor()
+    private val sender = Executors.newSingleThreadExecutor()
+
+    private lateinit var app: Context
+    private var adapter: BluetoothAdapter? = null
+    private var started = false
+    private var registered = false
+    @Volatile private var hid: BluetoothHidDevice? = null
+    @Volatile private var connected: BluetoothDevice? = null
+
+    val isConnected get() = connected != null
+
+    // ---- lifecycle --------------------------------------------------------------------------
+
+    fun start(ctx: Context) {
+        app = ctx.applicationContext
+        io.execute(::startOnIo)
+    }
+
+    fun stop() = io.execute {
+        connected?.let { hid?.disconnect(it) }
+        hid?.unregisterApp()
+        hid?.let { adapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, it) }
+        hid = null; connected = null; registered = false; started = false
+        _state.value = LinkState.Off
+    }
+
+    /** Called when the UI comes back: reconnect to the last computer if the link dropped. */
+    fun ensureConnected() = io.execute {
+        if (registered && connected == null) lastHostDevice()?.let(::connectOnIo)
+    }
+
+    fun connect(address: String) = io.execute {
+        adapter?.getRemoteDevice(address)?.let(::connectOnIo)
+    }
+
+    fun disconnect() = io.execute { connected?.let { hid?.disconnect(it) } }
+
+    private fun startOnIo() {
+        if (started) return
+        if (!hasConnectPermission(app)) { _state.value = LinkState.NoPermission; return }
+        val a = app.getSystemService(BluetoothManager::class.java)?.adapter
+        if (a == null || !a.isEnabled) { _state.value = LinkState.BluetoothOff; return }
+        adapter = a
+        started = true
+        _state.value = LinkState.Starting
+        if (!a.getProfileProxy(app, proxyListener, BluetoothProfile.HID_DEVICE)) {
+            started = false
+            _state.value = LinkState.Failed("This watch has no Bluetooth HID Device profile")
+        }
+    }
+
+    private fun connectOnIo(device: BluetoothDevice) {
+        val h = hid ?: return
+        val current = connected
+        if (current?.address == device.address) return
+        if (current != null) {
+            // One host at a time: drop the current one, then try the new one shortly after.
+            h.disconnect(current)
+            io.schedule({ connectOnIo(device) }, 600, TimeUnit.MILLISECONDS)
+            return
+        }
+        _state.value = LinkState.Connecting(device.toHost())
+        if (!h.connect(device)) _state.value = LinkState.Ready
+    }
+
+    private fun lastHostDevice(): BluetoothDevice? {
+        val a = adapter ?: return null
+        val address = HostStore.last(app) ?: return null
+        return a.bondedDevices.firstOrNull { it.address == address }
+    }
+
+    private val proxyListener = object : BluetoothProfile.ServiceListener {
+        override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) = io.execute {
+            if (!started) {
+                // stop() raced the proxy; release it
+                adapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, proxy)
+                return@execute
+            }
+            val h = proxy as BluetoothHidDevice
+            hid = h
+            if (!h.registerApp(HidDescriptor.sdp, null, HidDescriptor.qosOut, io, callback)) {
+                _state.value = LinkState.Failed("Registration refused. Is another HID app running?")
+            }
+        }
+
+        override fun onServiceDisconnected(profile: Int) = io.execute {
+            hid = null; connected = null; registered = false; started = false
+            _state.value = if (adapter?.isEnabled == true) LinkState.Failed("HID service stopped")
+            else LinkState.BluetoothOff
+        }
+    }
+
+    private val callback = object : BluetoothHidDevice.Callback() {
+        override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
+            if (!started) return
+            this@HidLink.registered = registered
+            if (!registered) {
+                connected = null
+                _state.value = LinkState.Failed("Unregistered by the system")
+                return
+            }
+            Log.i(TAG, "registered, plugged=${pluggedDevice?.address}")
+            _state.value = LinkState.Ready
+            (pluggedDevice ?: lastHostDevice())?.let(::connectOnIo)
+        }
+
+        override fun onConnectionStateChanged(device: BluetoothDevice, state: Int) {
+            Log.i(TAG, "${device.address} state=$state")
+            when (state) {
+                BluetoothProfile.STATE_CONNECTED -> {
+                    connected = device
+                    HostStore.setLast(app, device.address)
+                    _state.value = LinkState.Connected(device.toHost())
+                }
+                BluetoothProfile.STATE_CONNECTING ->
+                    if (connected == null) _state.value = LinkState.Connecting(device.toHost())
+                BluetoothProfile.STATE_DISCONNECTED -> {
+                    if (connected?.address == device.address) connected = null
+                    if (connected == null && registered) _state.value = LinkState.Ready
+                }
+            }
+        }
+
+        override fun onGetReport(device: BluetoothDevice, type: Byte, id: Byte, bufferSize: Int) {
+            val report = HidDescriptor.idleReport(id.toInt())
+            if (report != null) hid?.replyReport(device, type, id, report)
+            else hid?.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID)
+        }
+
+        override fun onSetReport(device: BluetoothDevice, type: Byte, id: Byte, data: ByteArray) {
+            hid?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS)
+        }
+    }
+
+    // ---- reports ----------------------------------------------------------------------------
+
+    private val volLock = Any()
+    private var volPending = 0 // +n up, -n down; guarded by volLock
+    private var volDraining = false
+
+    /** Press and release one consumer key. False when no computer is connected. */
+    fun tap(usage: Int): Boolean {
+        if (connected == null) return false
+        sender.execute { tapNow(usage) }
+        return true
+    }
+
+    /**
+     * Queue one volume step. False when it was not accepted: no computer, or the queue is full.
+     * Reversing direction discards steps still queued the other way.
+     */
+    fun volumeStep(up: Boolean): Boolean {
+        if (connected == null) return false
+        val dir = if (up) 1 else -1
+        synchronized(volLock) {
+            if (volPending * dir < 0) volPending = 0
+            if (abs(volPending) >= Tunables.MAX_QUEUED_VOLUME_STEPS) return false
+            volPending += dir
+            if (!volDraining) {
+                volDraining = true
+                sender.execute(::drainVolume)
+            }
+        }
+        return true
+    }
+
+    private fun drainVolume() {
+        while (true) {
+            val dir = synchronized(volLock) {
+                if (volPending == 0) { volDraining = false; return }
+                volPending.sign.also { volPending -= it }
+            }
+            tapNow(if (dir > 0) Consumer.VOLUME_UP else Consumer.VOLUME_DOWN)
+        }
+    }
+
+    private fun tapNow(usage: Int) {
+        val d = connected ?: return
+        val h = hid ?: return
+        h.sendReport(d, HidDescriptor.ID_CONSUMER, HidDescriptor.consumer(usage))
+        Thread.sleep(Tunables.KEY_HOLD_MS)
+        h.sendReport(d, HidDescriptor.ID_CONSUMER, HidDescriptor.consumer(0))
+        Thread.sleep(Tunables.KEY_GAP_MS)
+    }
+
+    private fun BluetoothDevice.toHost() = Host(address, name ?: address)
+
+    fun hasConnectPermission(ctx: Context) =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED
+}
+
+/**
+ * Foreground service that keeps the process, and so the HID registration and host link, alive
+ * while the screen is off. Shows as an ongoing activity so the app is one tap from the watch face.
+ */
+class HidService : Service() {
+    companion object {
+        private const val CHANNEL = "link"
+        private const val NOTIFICATION_ID = 1
+        private const val ACTION_STOP = "dev.anish.watchcontroller.STOP"
+
+        fun start(ctx: Context) {
+            if (!HidLink.hasConnectPermission(ctx)) return
+            ctx.startForegroundService(Intent(ctx, HidService::class.java))
+        }
+
+        fun stop(ctx: Context) {
+            ctx.startService(Intent(ctx, HidService::class.java).setAction(ACTION_STOP))
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    // Re-register after Bluetooth is toggled back on.
+    private val btReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, intent: Intent) {
+            if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) == BluetoothAdapter.STATE_ON) {
+                HidLink.start(ctx)
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL, "Computer link", NotificationManager.IMPORTANCE_LOW)
+        )
+        startForeground(
+            NOTIFICATION_ID, notification(HidLink.state.value),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+        )
+        ContextCompat.registerReceiver(
+            this, btReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        scope.launch {
+            HidLink.state.collect {
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(it))
+            }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        HidLink.start(this)
+        // Not sticky: a restart from the background may not be allowed to go foreground.
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        unregisterReceiver(btReceiver)
+        HidLink.stop()
+        super.onDestroy()
+    }
+
+    private fun notification(state: LinkState): android.app.Notification {
+        val text = when (state) {
+            is LinkState.Connected -> "Connected to ${state.host.name}"
+            is LinkState.Connecting -> "Connecting to ${state.host.name}"
+            LinkState.Ready -> "Waiting for a computer"
+            LinkState.BluetoothOff -> "Bluetooth is off"
+            is LinkState.Failed -> state.reason
+            else -> "Starting"
+        }
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, HidService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_bluetooth)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .addAction(0, "Stop", stop)
+        OngoingActivity.Builder(applicationContext, NOTIFICATION_ID, builder)
+            .setStaticIcon(R.drawable.ic_bluetooth)
+            .setTouchIntent(open)
+            .build()
+            .apply(applicationContext)
+        return builder.build()
+    }
+}

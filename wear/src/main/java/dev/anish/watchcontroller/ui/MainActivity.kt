@@ -1,0 +1,122 @@
+package dev.anish.watchcontroller.ui
+
+import android.Manifest
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.navigation.SwipeDismissableNavHost
+import androidx.wear.compose.navigation.composable
+import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import dev.anish.watchcontroller.hid.HidLink
+import dev.anish.watchcontroller.hid.HidService
+
+// One activity, two screens:
+//   media   play/pause and volume, crown = volume (start destination)
+//   hosts   pick a paired computer, make the watch discoverable, stop
+class MainActivity : ComponentActivity() {
+    private var permitted by mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        permitted = HidLink.hasConnectPermission(this)
+        setContent {
+            MaterialTheme {
+                AppScaffold {
+                    if (permitted) ControllerApp(onQuit = ::quit)
+                    else PermissionScreen(onGranted = { permitted = true; onStart() })
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!HidLink.hasConnectPermission(this)) return
+        HidService.start(this)
+        HidLink.ensureConnected()
+    }
+
+    private fun quit() {
+        HidService.stop(this)
+        finish()
+    }
+}
+
+@Composable
+private fun ControllerApp(onQuit: () -> Unit) {
+    val nav = rememberSwipeDismissableNavController()
+    val state by HidLink.state.collectAsState()
+    SwipeDismissableNavHost(navController = nav, startDestination = "media") {
+        composable("media") {
+            MediaScreen(state, onHosts = { nav.navigate("hosts") })
+        }
+        composable("hosts") {
+            HostPickerScreen(
+                state,
+                onPicked = { nav.popBackStack() },
+                onQuit = onQuit,
+            )
+        }
+    }
+}
+
+private val RUNTIME_PERMISSIONS = buildList {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        add(Manifest.permission.BLUETOOTH_CONNECT)
+        add(Manifest.permission.BLUETOOTH_ADVERTISE)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        add(Manifest.permission.POST_NOTIFICATIONS)
+    }
+}.toTypedArray()
+
+@Composable
+private fun PermissionScreen(onGranted: () -> Unit) {
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        // Only CONNECT is essential. ADVERTISE is for "make discoverable", notifications for the
+        // ongoing activity chip; both degrade gracefully.
+        val connect = result[Manifest.permission.BLUETOOTH_CONNECT] ?: true
+        if (connect) onGranted()
+    }
+    ScreenScaffold {
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                "Lets the watch act as a Bluetooth keyboard and mouse for your computer.",
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Button(
+                onClick = { launcher.launch(RUNTIME_PERMISSIONS) },
+                modifier = Modifier.padding(top = 8.dp),
+                label = { Text("Allow Bluetooth") },
+            )
+        }
+    }
+}

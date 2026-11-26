@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mouse cursor over a play triangle, inside the 72dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#7FB8FF" android:pathData="M38,36v36l28,-18z" />
+    <path android:fillColor="#FFFFFF" android:strokeColor="#1B2A3A" android:strokeWidth="2"
+        android:pathData="M56,50v26l6,-6 5,10 4,-2 -5,-10h8z" />
+</vector>
