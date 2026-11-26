@@ -30,7 +30,16 @@ import androidx.wear.compose.material3.Text
 import dev.anish.watchcontroller.R
 import dev.anish.watchcontroller.config.Tunables
 import dev.anish.watchcontroller.feedback.rememberHaptics
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.wear.compose.material3.onehandedgesture.OneHandedGestureAction
+import androidx.wear.compose.material3.onehandedgesture.OneHandedGestureClickIndicator
+import androidx.wear.compose.material3.onehandedgesture.OneHandedGestureClickIndicatorState
+import androidx.wear.compose.material3.onehandedgesture.OneHandedGesturePriority
+import androidx.wear.compose.material3.onehandedgesture.oneHandedGesture
+import androidx.wear.compose.material3.onehandedgesture.rememberOneHandedGestureConfiguration
+import kotlinx.coroutines.launch
 import dev.anish.watchcontroller.hid.Consumer
 import dev.anish.watchcontroller.hid.LinkState
 import dev.anish.watchcontroller.input.DetentAccumulator
@@ -63,8 +72,34 @@ fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
         .focusRequester(focus)
         .focusable()
 
+    // One-handed gestures (Wear OS 7+; the library no-ops on older watches, leaving the buttons).
+    // Double pinch = the play/pause button. Wrist turn is claimed with a no-op so a flick (the
+    // next/previous gesture) never backs out of the app.
+    val pinchConfig = rememberOneHandedGestureConfiguration(
+        action = OneHandedGestureAction.Primary,
+        gestureId = "media_play_pause",
+        priority = OneHandedGesturePriority.Clickable,
+    )
+    val wristTurnConfig = rememberOneHandedGestureConfiguration(
+        action = OneHandedGestureAction.Dismiss,
+        gestureId = "media_hold_screen",
+    )
+    val pinchHint = remember { OneHandedGestureClickIndicatorState() }
+    val playInteraction = remember { MutableInteractionSource() }
+    val scope = rememberCoroutineScope()
+
     ScreenScaffold {
-        Box(Modifier.fillMaxSize().then(crown), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(crown)
+                .oneHandedGesture(
+                    gestureConfiguration = wristTurnConfig,
+                    onGestureLabel = null,
+                    onGesture = {},
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -89,12 +124,26 @@ fun MediaScreen(state: LinkState, onHosts: () -> Unit) {
                     }
                     FilledIconButton(
                         onClick = { send(Consumer.PLAY_PAUSE) },
-                        modifier = Modifier.size(72.dp),
+                        interactionSource = playInteraction,
+                        modifier = Modifier
+                            .size(72.dp)
+                            .oneHandedGesture(
+                                gestureConfiguration = pinchConfig,
+                                onGestureLabel = "play or pause",
+                                interactionSource = playInteraction,
+                                onGestureAvailable = { scope.launch { pinchHint.showIndicator() } },
+                                onGesture = { send(Consumer.PLAY_PAUSE) },
+                            ),
                     ) {
-                        Icon(
-                            painterResource(R.drawable.ic_play_pause), "Play or pause",
-                            Modifier.size(36.dp),
-                        )
+                        OneHandedGestureClickIndicator(
+                            gestureConfiguration = pinchConfig,
+                            state = pinchHint,
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_play_pause), "Play or pause",
+                                Modifier.size(36.dp),
+                            )
+                        }
                     }
                     FilledTonalIconButton(onClick = { send(Consumer.VOLUME_UP) }) {
                         Icon(painterResource(R.drawable.ic_volume_up), "Volume up")
