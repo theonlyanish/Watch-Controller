@@ -251,13 +251,16 @@ object HidLink {
         return h.sendReport(d, HidDescriptor.ID_MOUSE, HidDescriptor.mouse(buttons, dx, dy, wheel))
     }
 
-    /** Left click: press, hold, release. False when no computer is connected. */
-    fun click(): Boolean {
+    /** Left click(s): press, hold, release, gap. False when no computer is connected. */
+    fun click(times: Int = 1): Boolean {
         if (connected == null) return false
         sender.execute {
-            mouse(BUTTON_LEFT, 0, 0)
-            Thread.sleep(Tunables.KEY_HOLD_MS)
-            mouse(0, 0, 0)
+            repeat(times) {
+                mouse(BUTTON_LEFT, 0, 0)
+                Thread.sleep(Tunables.KEY_HOLD_MS)
+                mouse(0, 0, 0)
+                Thread.sleep(Tunables.KEY_GAP_MS)
+            }
         }
         return true
     }

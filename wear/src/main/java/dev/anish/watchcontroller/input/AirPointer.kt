@@ -8,14 +8,29 @@ import dev.anish.watchcontroller.config.Tunables
  * only follows the wrist after [startMoving] (once the touch has outlasted a tap). Motion before
  * that, including the jolt of the finger landing, is discarded. [release] stops at once.
  *
- * [onMove] runs on the sensor thread with each report's (dx, dy).
+ * Pipeline per gyro sample: room-frame yaw/pitch (WorldRates) -> One Euro per axis ->
+ * PointerMapper (deadband, acceleration) -> [send].
+ *
+ * [buttons] is held down in every report while dragging. [send] runs on the sensor thread
+ * with (buttons, dx, dy); the final button-up after a drag is posted there too, so it can never
+ * be overtaken by a late move report.
  */
-class AirPointer(private val sensors: SensorSource, private val onMove: (Int, Int) -> Unit) {
-    private val mapper = PointerMapper(Tunables.POINTER_GAIN, Tunables.POINTER_X_SIGN, Tunables.POINTER_Y_SIGN)
+class AirPointer(
+    private val sensors: SensorSource,
+    private val send: (buttons: Int, dx: Int, dy: Int) -> Unit,
+) {
+    private val mapper = PointerMapper(
+        Tunables.POINTER_GAIN_SLOW, Tunables.POINTER_GAIN_FAST,
+        Tunables.POINTER_ACCEL_START, Tunables.POINTER_ACCEL_FULL,
+        Tunables.POINTER_DEADBAND, Tunables.POINTER_X_SIGN, Tunables.POINTER_Y_SIGN,
+    )
+    private val yawFilter = OneEuro(Tunables.POINTER_MIN_CUTOFF_HZ, Tunables.POINTER_BETA)
+    private val pitchFilter = OneEuro(Tunables.POINTER_MIN_CUTOFF_HZ, Tunables.POINTER_BETA)
     private val listener = SensorSource.GyroListener(::onGyro)
 
     @Volatile private var engaged = false
     @Volatile private var moving = false
+    @Volatile private var buttons = 0
 
     // Sensor-thread state
     private var lastT = 0L
@@ -31,22 +46,32 @@ class AirPointer(private val sensors: SensorSource, private val onMove: (Int, In
         return sensors.add(listener)
     }
 
-    fun startMoving() {
+    /** Start following the wrist, optionally holding [withButtons] down (a drag). */
+    fun startMoving(withButtons: Int = 0) {
+        // Flip to moving on the sensor thread, after the reset, so no queued sample can run
+        // against the previous gesture's timestamp.
         sensors.post {
-            lastT = 0L; mapper.reset()
+            if (!engaged) return@post
+            lastT = 0L; mapper.reset(); yawFilter.reset(); pitchFilter.reset()
             totalX = 0; totalY = 0; reports = 0
+            buttons = withButtons
+            if (withButtons != 0) send(withButtons, 0, 0) // press before any move
+            moving = true
         }
-        moving = true
     }
 
     fun release() {
         if (!engaged) return
-        val wasMoving = moving
         engaged = false
-        moving = false
         sensors.remove(listener)
-        if (wasMoving) sensors.post {
-            Log.i(TAG, "pointer release: moved dx=$totalX dy=$totalY in $reports reports")
+        // On the sensor thread: after any in-flight move, and after a pending startMoving.
+        sensors.post {
+            val held = buttons
+            val wasMoving = moving
+            moving = false
+            buttons = 0
+            if (held != 0) send(0, 0, 0)
+            if (wasMoving) Log.i(TAG, "pointer release: moved dx=$totalX dy=$totalY in $reports reports, drag=${held != 0}")
         }
     }
 
@@ -59,9 +84,11 @@ class AirPointer(private val sensors: SensorSource, private val onMove: (Int, In
         w[0] = x; w[1] = y; w[2] = z
         val up = sensors.gravity
         if (up != null) WorldRates.project(w, up, yawPitch) else { yawPitch[0] = z; yawPitch[1] = y }
-        val d = mapper.update(dt, yawPitch[0], yawPitch[1]) ?: return
+        val yaw = yawFilter.filter(t, yawPitch[0].toDouble()).toFloat()
+        val pitch = pitchFilter.filter(t, yawPitch[1].toDouble()).toFloat()
+        val d = mapper.update(dt, yaw, pitch) ?: return
         totalX += d[0]; totalY += d[1]; reports++
-        onMove(d[0], d[1])
+        send(buttons, d[0], d[1])
     }
 
     private companion object { const val TAG = "Pointer" }

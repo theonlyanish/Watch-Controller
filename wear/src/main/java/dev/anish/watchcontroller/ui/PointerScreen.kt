@@ -35,21 +35,44 @@ import dev.anish.watchcontroller.config.Tunables
 import dev.anish.watchcontroller.feedback.rememberHaptics
 import dev.anish.watchcontroller.hid.HidLink
 import dev.anish.watchcontroller.hid.LinkState
+import androidx.compose.foundation.focusable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import dev.anish.watchcontroller.input.AirPointer
+import dev.anish.watchcontroller.input.DetentAccumulator
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import dev.anish.watchcontroller.input.SensorSource
+
+private enum class Mode { IDLE, POINTING, DRAGGING }
 
 /**
  * Pointer mode. The whole screen is the touch surface:
- *   tap            left click
- *   hold + move    cursor follows the wrist (clutched, relative)
+ *   tap                 left click
+ *   tap, tap            double-click
+ *   hold + move         cursor follows the wrist (clutched, relative)
+ *   tap, hold + move    drag
+ *   crown               scroll wheel
  * Pointing needs a computer; there is no watch-media equivalent.
  */
 @Composable
 fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) {
     val haptics = rememberHaptics()
-    var pointing by remember { mutableStateOf(false) }
-    val pointer = remember { AirPointer(sensors) { dx, dy -> HidLink.mouse(0, dx, dy) } }
+    val scope = rememberCoroutineScope()
+    var mode by remember { mutableStateOf(Mode.IDLE) }
+    val pointer = remember { AirPointer(sensors) { buttons, dx, dy -> HidLink.mouse(buttons, dx, dy) } }
     DisposableEffect(Unit) { onDispose { pointer.release() } }
+
+    // A tap's click waits briefly in case a second touch follows (touchpad style):
+    //   tap                 click (after POINTER_DOUBLE_TAP_MS)
+    //   tap, tap            double-click
+    //   tap, hold + move    drag with the left button down
+    //   hold + move         move the cursor
+    val pendingClick = remember { arrayOfNulls<Job>(1) }
 
     val touch = Modifier.pointerInput(Unit) {
         awaitEachGesture {
@@ -64,23 +87,56 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
                     val event = awaitPointerEvent(PointerEventPass.Final)
                 } while (event.changes.any { it.pressed })
             }
+            val secondTouch = pendingClick[0]?.isActive == true
+            pendingClick[0]?.cancel()
+            pendingClick[0] = null
+
             pointer.engage()
             try {
                 val lifted = withTimeoutOrNull(Tunables.POINTER_TAP_MS) { awaitAllUp(); true }
                 if (lifted == true) {
-                    if (HidLink.click()) haptics.click() else haptics.fail()
+                    if (secondTouch) {
+                        if (HidLink.click(times = 2)) haptics.click() else haptics.fail()
+                    } else {
+                        pendingClick[0] = scope.launch {
+                            delay(Tunables.POINTER_DOUBLE_TAP_MS)
+                            if (HidLink.click()) haptics.click() else haptics.fail()
+                        }
+                    }
                 } else {
-                    pointer.startMoving()
-                    pointing = true
-                    haptics.tick()
+                    if (secondTouch) {
+                        pointer.startMoving(withButtons = HidLink.BUTTON_LEFT)
+                        mode = Mode.DRAGGING
+                        haptics.click()
+                    } else {
+                        pointer.startMoving()
+                        mode = Mode.POINTING
+                        haptics.tick()
+                    }
                     awaitAllUp()
                 }
             } finally {
                 pointer.release()
-                pointing = false
+                mode = Mode.IDLE
             }
         }
     }
+
+    // Crown = scroll wheel. Clockwise (positive pixels) scrolls down, like a mouse wheel
+    // turned toward you; HID wheel is positive for up.
+    val notches = remember { DetentAccumulator(Tunables.CROWN_PX_PER_SCROLL) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val crown = Modifier
+        .onRotaryScrollEvent { e ->
+            val n = notches.add(e.verticalScrollPixels)
+            if (n != 0) {
+                if (HidLink.mouse(0, 0, 0, wheel = -n)) haptics.tick() else haptics.fail()
+            }
+            true
+        }
+        .focusRequester(focus)
+        .focusable()
 
     // Moving the wrist around while pointing can look like a wrist turn; don't let it back out.
     val wristTurn = rememberOneHandedGestureConfiguration(
@@ -92,6 +148,7 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
         Box(
             Modifier
                 .fillMaxSize()
+                .then(crown)
                 .then(touch)
                 .oneHandedGesture(gestureConfiguration = wristTurn, onGestureLabel = null, onGesture = {}),
             contentAlignment = Alignment.Center,
@@ -110,7 +167,11 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    if (pointing) "Pointing" else "Hold and move to point\nTap to click",
+                    when (mode) {
+                        Mode.POINTING -> "Pointing"
+                        Mode.DRAGGING -> "Dragging"
+                        Mode.IDLE -> "Hold and move to point\nTap to click"
+                    },
                     modifier = Modifier.padding(horizontal = 28.dp),
                     style = MaterialTheme.typography.titleMedium,
                     textAlign = TextAlign.Center,

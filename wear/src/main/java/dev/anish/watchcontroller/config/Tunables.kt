@@ -84,11 +84,28 @@ object Tunables {
     // ---- air pointer ----------------------------------------------------------------------
 
     /**
-     * Mouse counts per radian of wrist rotation (fixed gain for now; an acceleration
-     * curve comes later). 2400 means about 45 degrees crosses a 1920-count screen with
-     * Windows' pointer acceleration; 1500 felt a bit slow on the wrist.
+     * Mouse counts per radian of wrist rotation, rising with speed. The first version used a fixed
+     * 2400 (1500 felt slow). Slow moves get less than that for precision, fast moves more.
      */
-    const val POINTER_GAIN = 2400f
+    const val POINTER_GAIN_SLOW = 1600f
+    const val POINTER_GAIN_FAST = 4000f
+
+    /** Wrist speeds (rad/s) where acceleration starts and where it reaches the fast gain. */
+    const val POINTER_ACCEL_START = 0.3f
+    const val POINTER_ACCEL_FULL = 2.0f
+
+    /** Speeds under this (rad/s, about 3.4 deg/s) are treated as a resting hand. */
+    const val POINTER_DEADBAND = 0.06f
+
+    /** One Euro on the yaw and pitch rates: kills tremor when slow, stays out of the way when fast. */
+    const val POINTER_MIN_CUTOFF_HZ = 2.0
+    const val POINTER_BETA = 0.05
+
+    /** After a tap, a second touch within this long becomes a drag (held) or a double-click (tapped). */
+    const val POINTER_DOUBLE_TAP_MS = 250L
+
+    /** Crown travel per scroll-wheel notch in pointer mode, rotary pixels. */
+    const val CROWN_PX_PER_SCROLL = 30f
 
     /**
      * Signs for cursor x and y, applied to room-frame yaw and pitch (see WorldRates): yaw is

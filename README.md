@@ -64,4 +64,6 @@ play/pause; hold an empty area and roll the wrist = volume knob; flick the forea
 next/previous track. Wrist turn doesn't exit.
 
 **Pointer screen** (mouse icon): hold anywhere and move the hand to move the cursor; tap to
-left-click. Needs a connected computer. Music-note icon or swipe back returns to media.
+left-click (it waits 0.25 s for a second tap); tap twice to double-click; tap then hold and move
+to drag; crown = scroll wheel. Needs a connected computer. Music-note icon or swipe back
+returns to media.
