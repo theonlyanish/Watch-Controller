@@ -11,8 +11,9 @@ Nothing is installed on the computer: the watch shows up as an ordinary Bluetoot
 
 ## What it does
 
-- **Point to switch.** Aim your arm at another computer and the watch offers it ("→ Laptop");
-  tap to switch. Each computer's direction is saved once, from the compass.
+- **Point to switch.** Aim your arm at another computer and the watch offers it with a tick and
+  a "Tap: → Laptop" chip; tap to switch. Each computer's direction is saved once, from the
+  compass.
 - **Air pointer.** Hold the screen and move your hand to move the cursor. Tap to click, double-tap
   to double-click, tap-and-hold to drag, turn the crown to scroll.
 - **One-handed mode.** The cursor follows the wrist with no hold, and clicks come from a double
@@ -123,8 +124,8 @@ where you usually use the watch, point your forearm at each computer and tap its
 **Done**.
 
 **Switch** from the media screen: aim your arm at another computer and the status line at the
-top changes to **→ its name**. Tap it to connect. Aim away and it goes back to the connected
-computer's name.
+top turns into a **Tap: → its name** chip, with a light tick. Tap it to connect. Aim away and it
+goes back to the connected computer's name.
 
 The Bluetooth list has a **Point to switch** button that does the same, with a live readout of
 what you are aiming at. If it says to wave the watch in a figure 8, the compass needs
@@ -136,7 +137,7 @@ calibrating.
 play/pause; hold an empty area and roll the wrist = volume knob; flick the forearm out/in =
 next/previous track. Wrist turn doesn't exit. The status line shows whether the controls are
 driving the computer (its name) or the watch ("Watch media"); aimed at another computer it
-shows "→ name", and tapping it switches.
+shows a "Tap: → name" chip, and tapping it switches.
 
 **Pointer screen** (mouse icon): hold anywhere and move the hand to move the cursor; tap to
 left-click (it waits 0.25 s for a second tap); tap twice to double-click; tap then hold and move

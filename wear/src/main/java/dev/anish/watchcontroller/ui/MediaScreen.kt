@@ -57,7 +57,10 @@ import androidx.wear.compose.material3.onehandedgesture.oneHandedGesture
 import androidx.wear.compose.material3.onehandedgesture.rememberOneHandedGestureConfiguration
 import kotlinx.coroutines.launch
 import dev.anish.watchcontroller.hid.Consumer
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.collectAsState
 import dev.anish.watchcontroller.hid.HidLink
 import dev.anish.watchcontroller.hid.Host
@@ -198,6 +201,9 @@ fun MediaScreen(state: LinkState, sensors: SensorSource, onHosts: () -> Unit, on
         else -> null
     }
     val switchTo = aimedHost(reading.degrees, headings, hosts)?.takeIf { it.address != linkedAddress }
+    // A light tick each time a different computer comes into aim, so the offer is noticed
+    // without looking at the watch.
+    LaunchedEffect(switchTo?.address) { if (switchTo != null) haptics.tick() }
 
     // One-handed gestures (Wear OS 7+; the library no-ops on older watches, leaving the buttons).
     // Double pinch = the play/pause button. Wrist turn is claimed with a no-op so a flick (the
@@ -241,23 +247,27 @@ fun MediaScreen(state: LinkState, sensors: SensorSource, onHosts: () -> Unit, on
                     when {
                         knobHeld -> "Roll to change volume"
                         flickLabel != null -> flickLabel!!
-                        offer != null -> "→ ${offer.name}"
+                        offer != null -> "Tap: → ${offer.name}"
                         state is LinkState.Connected -> state.host.name
                         else -> "Watch media"
                     },
                     modifier = Modifier
                         .padding(horizontal = 36.dp)
                         .thenIf(offer != null) {
-                            clickable(onClickLabel = "Switch computer") {
-                                offer?.let {
-                                    haptics.click()
-                                    HidLink.connect(it.address)
+                            // Drawn as a chip so it reads as something to tap.
+                            clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .clickable(onClickLabel = "Switch computer") {
+                                    offer?.let {
+                                        haptics.click()
+                                        HidLink.connect(it.address)
+                                    }
                                 }
-                            }
+                                .padding(horizontal = 10.dp)
                         }
                         .padding(vertical = 4.dp),
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (offer != null) MaterialTheme.colorScheme.primary
+                    color = if (offer != null) MaterialTheme.colorScheme.onPrimaryContainer
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
