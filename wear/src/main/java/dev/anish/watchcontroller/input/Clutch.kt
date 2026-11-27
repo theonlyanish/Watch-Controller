@@ -1,6 +1,7 @@
 package dev.anish.watchcontroller.input
 
 import android.util.Log
+import dev.anish.watchcontroller.config.Settings
 import dev.anish.watchcontroller.config.Tunables
 import kotlin.math.abs
 
@@ -16,8 +17,11 @@ import kotlin.math.abs
  */
 class Clutch(private val sensors: SensorSource, private val onSteps: (Int) -> Unit) {
     private val filter = OneEuro(Tunables.KNOB_MIN_CUTOFF_HZ, Tunables.KNOB_BETA)
-    private val mapper = KnobMapper(
-        Tunables.KNOB_DEG_PER_STEP, Tunables.KNOB_HYSTERESIS, Tunables.KNOB_SETTLE_MS * 1_000_000,
+    private var mapper = newMapper()
+
+    // Detent size comes from Settings (calibrated / tuned), read fresh on every engage.
+    private fun newMapper() = KnobMapper(
+        Settings.current.knobDegPerStep, Tunables.KNOB_HYSTERESIS, Tunables.KNOB_SETTLE_MS * 1_000_000,
     )
 
     // Sensor-thread state
@@ -41,7 +45,7 @@ class Clutch(private val sensors: SensorSource, private val onSteps: (Int) -> Un
         sensors.post {
             lastT = 0L; angleRad.fill(0.0); stepsSent = 0
             minRoll = 0.0; maxRoll = 0.0; samples = 0; engagedAt = 0L
-            filter.reset(); mapper.reset()
+            filter.reset(); mapper = newMapper()
         }
         engaged = true
         return sensors.add(listener)

@@ -50,7 +50,12 @@ import dev.anish.watchcontroller.input.ScreenSpan
  * aimed at, live, and connects to it on tap.
  */
 @Composable
-fun HostPickerScreen(state: LinkState, onPicked: () -> Unit, onQuit: () -> Unit) {
+fun HostPickerScreen(
+    state: LinkState,
+    onPicked: () -> Unit,
+    onTuning: () -> Unit,
+    onQuit: () -> Unit,
+) {
     val ctx = LocalContext.current
     val haptics = rememberHaptics()
     // Re-read on state changes so a computer that just paired shows up.
@@ -221,6 +226,14 @@ fun HostPickerScreen(state: LinkState, onPicked: () -> Unit, onQuit: () -> Unit)
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     label = { Text("Add computer") },
                     secondaryLabel = { Text("Make watch visible") },
+                )
+            }
+            item {
+                FilledTonalButton(
+                    onClick = onTuning,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    label = { Text("Tuning") },
+                    secondaryLabel = { Text("Calibrate, adjust gestures") },
                 )
             }
             if (current != null) item {

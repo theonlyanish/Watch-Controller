@@ -42,6 +42,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import android.util.Log
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.runtime.collectAsState
+import dev.anish.watchcontroller.config.Settings
 import dev.anish.watchcontroller.input.Clutch
 import dev.anish.watchcontroller.input.FlickDetector
 import kotlinx.coroutines.Job
@@ -84,7 +86,8 @@ fun MediaScreen(state: LinkState, sensors: SensorSource, onHosts: () -> Unit, on
 
     // Crown = volume. Each detent that is accepted sends one step and one tick; detents dropped
     // by the queue cap give no tick, so tick count always equals steps sent.
-    val detents = remember { DetentAccumulator(Tunables.CROWN_PX_PER_STEP) }
+    val tuned by Settings.values.collectAsState()
+    val detents = remember(tuned.crownPxPerStep) { DetentAccumulator(tuned.crownPxPerStep) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val crown = Modifier
@@ -141,9 +144,9 @@ fun MediaScreen(state: LinkState, sensors: SensorSource, onHosts: () -> Unit, on
     val scope = rememberCoroutineScope()
     var flickLabel by remember { mutableStateOf<String?>(null) }
     var flickLabelJob by remember { mutableStateOf<Job?>(null) }
-    val flick = remember {
+    val flick = remember(tuned.flickThreshold) {
         FlickDetector(
-            thresholdRad = Tunables.FLICK_THRESHOLD_RAD_S,
+            thresholdRad = tuned.flickThreshold,
             rearmRad = Tunables.FLICK_REARM_RAD_S,
             minSweepRad = Math.toRadians(Tunables.FLICK_MIN_SWEEP_DEG.toDouble()).toFloat(),
             dominance = Tunables.FLICK_DOMINANCE,
@@ -160,7 +163,7 @@ fun MediaScreen(state: LinkState, sensors: SensorSource, onHosts: () -> Unit, on
             },
         )
     }
-    LifecycleResumeEffect(Unit) {
+    LifecycleResumeEffect(flick) {
         val listener = SensorSource.GyroListener { t, x, y, z ->
             if (clutch.isEngaged) {
                 flick.reset()

@@ -162,6 +162,11 @@ to drag; crown = scroll wheel. Needs a connected computer. The music-note icon o
 returns to media. The "1 hand" button switches to hands-free pointing with double pinch to
 click, or with hold-still (dwell) to click.
 
+**Tuning** (Computers → Tuning): live-edit crown step, knob roll per step, flick strength,
+pointer still zone and speeds, and dwell time; changes apply to the next gesture. A short
+calibration wizard (first launch, or Tuning → Calibrate again) sets the knob, flick and still
+zone from your own movements.
+
 ## Project layout
 
 ```
@@ -170,7 +175,7 @@ wear/src/main/java/dev/anish/watchcontroller/
   input/     sensors, filtering, pointer and gesture mapping
   output/    routes media keys to the computer or the watch
   feedback/  haptics
-  config/    tunables
+  config/    tunables and per-wearer settings
   ui/        activity and screens
 ```
 
@@ -178,8 +183,9 @@ wear/src/main/java/dev/anish/watchcontroller/
 
 - Developed and tested on a Pixel Watch 4. Other watches should work
   (Wear OS 3+, HID Device profile support), but gesture thresholds may need retuning.
-- Thresholds and gains in [`Tunables`](wear/src/main/java/dev/anish/watchcontroller/config/Tunables.kt)
-  were tuned by hand on the device, not fitted to recorded data.
+- Default thresholds and gains in [`Tunables`](wear/src/main/java/dev/anish/watchcontroller/config/Tunables.kt)
+  were tuned by hand on the device; the calibration wizard adjusts the knob, flick and still zone
+  per wearer from a few seconds of movement, not from a large recorded dataset.
 - One-handed gestures (double pinch, wrist turn) need Wear OS 7 or later; on older watches the
   on-screen buttons still work.
 - Point to switch uses the magnetometer, so directions are only repeatable from roughly where

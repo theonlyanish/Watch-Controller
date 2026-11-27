@@ -33,17 +33,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import dev.anish.watchcontroller.hid.HidLink
 import dev.anish.watchcontroller.hid.HidService
+import androidx.compose.runtime.LaunchedEffect
+import dev.anish.watchcontroller.config.Settings
 import dev.anish.watchcontroller.input.SensorSource
 
-// One activity, three screens:
-//   media    play/pause, volume, knob, flick, crown = volume (start destination)
-//   pointer  air mouse: hold + move to point, tap to click
-//   hosts    pick a paired computer, make the watch discoverable, stop
+// One activity, five screens:
+//   media      play/pause, volume, knob, flick, crown = volume (start destination)
+//   pointer    air mouse: hold + move to point, tap to click
+//   hosts      pick a paired computer, make the watch discoverable, tuning, stop
+//   tuning     live-edit the per-wearer values
+//   calibrate  wizard that sets them from the wearer's movements (first launch too)
 class MainActivity : ComponentActivity() {
     private var permitted by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Settings.load(this)
         permitted = HidLink.hasConnectPermission(this)
         setContent {
             MaterialTheme {
@@ -92,9 +97,21 @@ private fun ControllerApp(onQuit: () -> Unit) {
             HostPickerScreen(
                 state,
                 onPicked = { nav.popBackStack() },
+                onTuning = { nav.navigate("tuning") },
                 onQuit = onQuit,
             )
         }
+        composable("tuning") {
+            TuningScreen(onCalibrate = { nav.navigate("calibrate") })
+        }
+        composable("calibrate") {
+            CalibrateScreen(sensors, onDone = { nav.popBackStack() })
+        }
+    }
+
+    // A fresh install starts with the calibration wizard (it can be skipped with "Not now").
+    LaunchedEffect(Unit) {
+        if (!Settings.current.calibrationOffered) nav.navigate("calibrate")
     }
 }
 

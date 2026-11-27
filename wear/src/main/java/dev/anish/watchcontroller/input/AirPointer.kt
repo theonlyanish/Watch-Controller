@@ -2,6 +2,7 @@ package dev.anish.watchcontroller.input
 
 import android.os.SystemClock
 import android.util.Log
+import dev.anish.watchcontroller.config.Settings
 import dev.anish.watchcontroller.config.Tunables
 
 /**
@@ -20,11 +21,16 @@ class AirPointer(
     private val sensors: SensorSource,
     private val send: (buttons: Int, dx: Int, dy: Int) -> Unit,
 ) {
-    private val mapper = PointerMapper(
-        Tunables.POINTER_GAIN_SLOW, Tunables.POINTER_GAIN_FAST,
-        Tunables.POINTER_ACCEL_START, Tunables.POINTER_ACCEL_FULL,
-        Tunables.POINTER_DEADBAND, Tunables.POINTER_X_SIGN, Tunables.POINTER_Y_SIGN,
-    )
+    private var mapper = newMapper()
+
+    // Gains and deadband come from Settings (calibrated / tuned), read fresh on every startMoving.
+    private fun newMapper() = Settings.current.let { s ->
+        PointerMapper(
+            s.pointerGainSlow, s.pointerGainFast,
+            Tunables.POINTER_ACCEL_START, Tunables.POINTER_ACCEL_FULL,
+            s.pointerDeadband, Tunables.POINTER_X_SIGN, Tunables.POINTER_Y_SIGN,
+        )
+    }
     private val yawFilter = OneEuro(Tunables.POINTER_MIN_CUTOFF_HZ, Tunables.POINTER_BETA)
     private val pitchFilter = OneEuro(Tunables.POINTER_MIN_CUTOFF_HZ, Tunables.POINTER_BETA)
     private val listener = SensorSource.GyroListener(::onGyro)
@@ -43,8 +49,11 @@ class AirPointer(
 
     // One-handed click
     private val history = MotionHistory()
-    private val dwell = DwellClicker(Tunables.DWELL_MS * 1_000_000, Tunables.DWELL_MIN_MOVE)
+    private var dwell = newDwell()
+    private fun newDwell() = DwellClicker(Settings.current.dwellMs * 1_000_000, Tunables.DWELL_MIN_MOVE)
     private var frozenUntil = 0L
+    private var dwellNeedsReset = false
+    private var clockLogged = false
 
     /** When set, holding the cursor still after moving calls this (on the sensor thread). */
     @Volatile var onDwellClick: (() -> Unit)? = null
@@ -52,10 +61,19 @@ class AirPointer(
     /**
      * Double-pinch click: undo the cursor motion of the last PINCH_REWIND_MS (the wrist moves
      * while pinching), hold the cursor still for PINCH_FREEZE_MS, then run [click].
+     *
+     * All timing is on the gyro's own clock (the latest sample's timestamp). Using
+     * SystemClock here froze the cursor for good after the first pinch: the sensor clock
+     * doesn't advance while the watch sleeps, so "now + 150 ms" on the wall-ish clock was far
+     * in the sensor clock's future, and the rewind window never matched any history.
      */
     fun pinchClick(click: () -> Unit) = sensors.post {
-        val now = SystemClock.elapsedRealtimeNanos()
-        val back = history.sumSince(now - Tunables.PINCH_REWIND_MS * 1_000_000)
+        val now = lastT
+        if (!clockLogged) {
+            clockLogged = true
+            Log.i(TAG, "clocks: sensor=${now / 1_000_000} ms, elapsedRealtime=${SystemClock.elapsedRealtime()} ms")
+        }
+        val back = if (now == 0L) intArrayOf(0, 0) else history.sumSince(now - Tunables.PINCH_REWIND_MS * 1_000_000)
         var rx = -back[0]; var ry = -back[1]
         while (rx != 0 || ry != 0) {
             val sx = rx.coerceIn(-127, 127); val sy = ry.coerceIn(-127, 127)
@@ -63,8 +81,10 @@ class AirPointer(
             rx -= sx; ry -= sy
         }
         history.clear()
-        frozenUntil = now + Tunables.PINCH_FREEZE_MS * 1_000_000
-        dwell.reset(now)
+        if (now != 0L) {
+            frozenUntil = now + Tunables.PINCH_FREEZE_MS * 1_000_000
+            dwell.reset(now)
+        }
         click()
         Log.i(TAG, "pinch click: rewound ${back[0]},${back[1]}")
     }
@@ -81,10 +101,10 @@ class AirPointer(
         // against the previous gesture's timestamp.
         sensors.post {
             if (!engaged) return@post
-            lastT = 0L; mapper.reset(); yawFilter.reset(); pitchFilter.reset()
+            lastT = 0L; mapper = newMapper(); dwell = newDwell(); yawFilter.reset(); pitchFilter.reset()
             totalX = 0; totalY = 0; reports = 0
             history.clear(); frozenUntil = 0L
-            dwell.reset(SystemClock.elapsedRealtimeNanos())
+            dwellNeedsReset = true // on the first sample, in the sensor clock
             buttons = withButtons
             if (withButtons != 0) send(withButtons, 0, 0) // press before any move
             moving = true
@@ -108,7 +128,11 @@ class AirPointer(
 
     private fun onGyro(t: Long, x: Float, y: Float, z: Float) {
         if (!engaged || !moving) return
-        if (lastT == 0L) { lastT = t; return }
+        if (lastT == 0L) {
+            lastT = t
+            if (dwellNeedsReset) { dwell.reset(t); dwellNeedsReset = false }
+            return
+        }
         val dt = (t - lastT) / 1e9f
         lastT = t
         if (t < frozenUntil) return
