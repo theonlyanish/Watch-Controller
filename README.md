@@ -17,6 +17,8 @@ Bluetooth HID device.
   pinch or from holding the cursor still.
 - **Media remote.** Crown for volume with a haptic tick per step, double pinch for play/pause,
   hold and roll the wrist like a volume knob, flick the forearm for next/previous track.
+- **Point to switch.** Save the direction of each computer once, then point your arm at one to
+  switch to it.
 - **Works away from the computer.** With no computer connected, the same controls drive the
   watch's own media (its player, or the phone and earbuds through Wear OS media controls).
 
@@ -59,6 +61,13 @@ dominate the other axes, and sweep a minimum angle within a short window, then l
 opposite direction so the return stroke doesn't fire too
 ([`FlickDetector`](wear/src/main/java/dev/anish/watchcontroller/input/FlickDetector.kt)).
 
+**Pointing at a computer to pick it.** The rotation vector (gyro, accelerometer and
+magnetometer) gives the forearm's compass heading. Each computer gets a saved heading, and the
+nearest one within 25° is the target ([`Aim`](wear/src/main/java/dev/anish/watchcontroller/input/Aim.kt)).
+Indoors, steel and electronics bend the magnetic field, so the heading isn't true north, but it
+repeats from the same spot, which is all matching needs. Headings are smoothed as unit vectors
+so passing through north doesn't swing the average the long way round.
+
 The detection and mapping logic is plain Kotlin with no Android dependencies, and is covered by
 unit tests in [`wear/src/test`](wear/src/test/java/dev/anish/watchcontroller).
 
@@ -93,6 +102,13 @@ If the watch was paired with that computer before, remove it on the computer fir
 again. Computers cache the HID descriptor at pairing.
 
 After that, opening the app reconnects to the last computer. Switch computers from the list.
+
+### Point to switch
+
+With more than one computer paired: Bluetooth icon → **Set directions**, then, standing where you
+usually use the watch, point your forearm at each computer and tap its name. Tap **Done**. From
+then on, **Point to switch** at the top of the list shows which computer you are aiming at; tap
+it to connect. If it says to wave the watch in a figure 8, the compass needs calibrating.
 
 ### Windows: turn off the watch's audio services
 
@@ -138,6 +154,8 @@ wear/src/main/java/dev/anish/watchcontroller/
   were tuned by hand on the device, not fitted to recorded data.
 - One-handed gestures (double pinch, wrist turn) need Wear OS 7 or later; on older watches the
   on-screen buttons still work.
+- Point to switch uses the magnetometer, so directions are only repeatable from roughly where
+  they were saved, and computers need to be at least about 50° apart as seen from there.
 - The release build is signed with the debug key; it is not set up for Play Store distribution.
 
 ## License

@@ -134,4 +134,15 @@ object Tunables {
 
     /** Gyro sample period while the clutch is held, microseconds (100 Hz). */
     const val GYRO_PERIOD_US = 10_000
+
+    // ---- point to switch ----------------------------------------------------------------------
+
+    /** Pointing within this many degrees of a computer's saved heading picks it. */
+    const val AIM_TOLERANCE_DEG = 25f
+
+    /** No heading while the forearm tips further than this up or down from level. */
+    const val AIM_MAX_TILT_DEG = 45f
+
+    /** Heading smoothing per sample at UI rate (about 15 Hz); higher follows faster. */
+    const val AIM_SMOOTHING = 0.3f
 }

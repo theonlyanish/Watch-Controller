@@ -18,6 +18,20 @@ object HostStore {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_LAST, address).apply()
     }
 
+    /** Saved compass heading of each computer, for point to switch. */
+    fun headings(ctx: Context): Map<String, Float> =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
+            .filterKeys { it.startsWith(HEADING_PREFIX) }
+            .mapNotNull { (k, v) -> (v as? Float)?.let { k.removePrefix(HEADING_PREFIX) to it } }
+            .toMap()
+
+    fun setHeading(ctx: Context, address: String, degrees: Float) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putFloat(HEADING_PREFIX + address, degrees).apply()
+    }
+
+    private const val HEADING_PREFIX = "heading_"
+
     /** Bonded devices, last-used first. Includes the phone; the picker shows them all. */
     @SuppressLint("MissingPermission") // callers only reach this after BLUETOOTH_CONNECT is granted
     fun paired(ctx: Context): List<Host> {
