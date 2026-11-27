@@ -41,6 +41,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.compose.foundation.layout.Row
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.wear.compose.material3.CompactButton
+import androidx.wear.compose.material3.onehandedgesture.OneHandedGesturePriority
 import dev.anish.watchcontroller.input.AirPointer
 import dev.anish.watchcontroller.input.DetentAccumulator
 import kotlinx.coroutines.Job
@@ -49,6 +53,9 @@ import kotlinx.coroutines.launch
 import dev.anish.watchcontroller.input.SensorSource
 
 private enum class Mode { IDLE, POINTING, DRAGGING }
+
+/** Experiment: how to click with no free hand. */
+private enum class OneHand(val label: String) { OFF("off"), PINCH("pinch"), DWELL("dwell") }
 
 /**
  * Pointer mode. The whole screen is the touch surface:
@@ -74,6 +81,29 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
     //   hold + move         move the cursor
     val pendingClick = remember { arrayOfNulls<Job>(1) }
 
+    // Experiment: one-handed. The cursor follows the wrist whenever the screen is on
+    // (no hold needed), and clicks come from a double pinch or from holding the cursor still.
+    var oneHand by remember { mutableStateOf(OneHand.OFF) }
+    val connected = state is LinkState.Connected
+    val resumed = rememberResumed()
+    LifecycleResumeEffect(oneHand, connected) {
+        if (oneHand != OneHand.OFF && connected) {
+            pointer.onDwellClick =
+                if (oneHand == OneHand.DWELL) ({ if (HidLink.click()) haptics.click() }) else null
+            pointer.engage()
+            pointer.startMoving()
+        }
+        onPauseOrDispose {
+            pointer.onDwellClick = null
+            pointer.release()
+        }
+    }
+    val pinchConfig = rememberOneHandedGestureConfiguration(
+        action = OneHandedGestureAction.Primary,
+        gestureId = "pointer_click",
+        priority = OneHandedGesturePriority.Clickable,
+    )
+
     val touch = Modifier.pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
@@ -86,6 +116,13 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Final)
                 } while (event.changes.any { it.pressed })
+            }
+            if (oneHand != OneHand.OFF) {
+                // Already pointing hands-free: a tap is just a click, a hold does nothing extra.
+                val lifted = withTimeoutOrNull(Tunables.POINTER_TAP_MS) { awaitAllUp(); true }
+                if (lifted == true) { if (HidLink.click()) haptics.click() else haptics.fail() }
+                else awaitAllUp()
+                return@awaitEachGesture
             }
             val secondTouch = pendingClick[0]?.isActive == true
             pendingClick[0]?.cancel()
@@ -150,7 +187,17 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
                 .fillMaxSize()
                 .then(crown)
                 .then(touch)
-                .oneHandedGesture(gestureConfiguration = wristTurn, onGestureLabel = null, onGesture = {}),
+                .thenIf(resumed) {
+                    oneHandedGesture(gestureConfiguration = wristTurn, onGestureLabel = null, onGesture = {})
+                }
+                // Double pinch is only claimed in pinch mode, and only while this screen is in front.
+                .thenIf(resumed && oneHand == OneHand.PINCH && connected) {
+                    oneHandedGesture(
+                        gestureConfiguration = pinchConfig,
+                        onGestureLabel = "click",
+                        onGesture = { pointer.pinchClick { if (HidLink.click()) haptics.click() } },
+                    )
+                },
             contentAlignment = Alignment.Center,
         ) {
             Column(
@@ -167,17 +214,28 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    when (mode) {
-                        Mode.POINTING -> "Pointing"
-                        Mode.DRAGGING -> "Dragging"
-                        Mode.IDLE -> "Hold and move to point\nTap to click"
+                    when {
+                        oneHand == OneHand.PINCH -> "Move to point\nDouble pinch to click"
+                        oneHand == OneHand.DWELL -> "Move to point\nHold still to click"
+                        mode == Mode.POINTING -> "Pointing"
+                        mode == Mode.DRAGGING -> "Dragging"
+                        else -> "Hold and move to point\nTap to click"
                     },
                     modifier = Modifier.padding(horizontal = 28.dp),
                     style = MaterialTheme.typography.titleMedium,
                     textAlign = TextAlign.Center,
                 )
-                IconButton(onClick = onMedia) {
-                    Icon(painterResource(R.drawable.ic_music), "Media mode")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    IconButton(onClick = onMedia) {
+                        Icon(painterResource(R.drawable.ic_music), "Media mode")
+                    }
+                    CompactButton(
+                        onClick = { oneHand = OneHand.entries[(oneHand.ordinal + 1) % OneHand.entries.size] },
+                        label = { Text("1 hand: ${oneHand.label}") },
+                    )
                 }
             }
         }

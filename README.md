@@ -66,4 +66,5 @@ next/previous track. Wrist turn doesn't exit.
 **Pointer screen** (mouse icon): hold anywhere and move the hand to move the cursor; tap to
 left-click (it waits 0.25 s for a second tap); tap twice to double-click; tap then hold and move
 to drag; crown = scroll wheel. Needs a connected computer. Music-note icon or swipe back
-returns to media.
+returns to media. The "1 hand" button switches to hands-free pointing (no hold) with double
+pinch to click, or with hold-still (dwell) to click.

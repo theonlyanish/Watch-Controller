@@ -104,6 +104,20 @@ object Tunables {
     /** After a tap, a second touch within this long becomes a drag (held) or a double-click (tapped). */
     const val POINTER_DOUBLE_TAP_MS = 250L
 
+    // ---- one-handed click experiment ---------------------------------------------------------
+
+    /** On a double-pinch click, undo the cursor motion of this long before the gesture arrived. */
+    const val PINCH_REWIND_MS = 300L
+
+    /** And hold the cursor still this long so the click lands where the rewind put it. */
+    const val PINCH_FREEZE_MS = 150L
+
+    /** Dwell click: cursor still for this long after moving... */
+    const val DWELL_MS = 800L
+
+    /** ...at least this many counts since the last dwell click. */
+    const val DWELL_MIN_MOVE = 40
+
     /** Crown travel per scroll-wheel notch in pointer mode, rotary pixels. */
     const val CROWN_PX_PER_SCROLL = 30f
 

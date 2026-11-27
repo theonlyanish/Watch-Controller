@@ -1,5 +1,6 @@
 package dev.anish.watchcontroller.input
 
+import android.os.SystemClock
 import android.util.Log
 import dev.anish.watchcontroller.config.Tunables
 
@@ -40,6 +41,34 @@ class AirPointer(
     private val w = FloatArray(3)
     private val yawPitch = FloatArray(2)
 
+    // One-handed click
+    private val history = MotionHistory()
+    private val dwell = DwellClicker(Tunables.DWELL_MS * 1_000_000, Tunables.DWELL_MIN_MOVE)
+    private var frozenUntil = 0L
+
+    /** When set, holding the cursor still after moving calls this (on the sensor thread). */
+    @Volatile var onDwellClick: (() -> Unit)? = null
+
+    /**
+     * Double-pinch click: undo the cursor motion of the last PINCH_REWIND_MS (the wrist moves
+     * while pinching), hold the cursor still for PINCH_FREEZE_MS, then run [click].
+     */
+    fun pinchClick(click: () -> Unit) = sensors.post {
+        val now = SystemClock.elapsedRealtimeNanos()
+        val back = history.sumSince(now - Tunables.PINCH_REWIND_MS * 1_000_000)
+        var rx = -back[0]; var ry = -back[1]
+        while (rx != 0 || ry != 0) {
+            val sx = rx.coerceIn(-127, 127); val sy = ry.coerceIn(-127, 127)
+            send(buttons, sx, sy)
+            rx -= sx; ry -= sy
+        }
+        history.clear()
+        frozenUntil = now + Tunables.PINCH_FREEZE_MS * 1_000_000
+        dwell.reset(now)
+        click()
+        Log.i(TAG, "pinch click: rewound ${back[0]},${back[1]}")
+    }
+
     fun engage(): Boolean {
         moving = false
         engaged = true
@@ -54,6 +83,8 @@ class AirPointer(
             if (!engaged) return@post
             lastT = 0L; mapper.reset(); yawFilter.reset(); pitchFilter.reset()
             totalX = 0; totalY = 0; reports = 0
+            history.clear(); frozenUntil = 0L
+            dwell.reset(SystemClock.elapsedRealtimeNanos())
             buttons = withButtons
             if (withButtons != 0) send(withButtons, 0, 0) // press before any move
             moving = true
@@ -80,6 +111,8 @@ class AirPointer(
         if (lastT == 0L) { lastT = t; return }
         val dt = (t - lastT) / 1e9f
         lastT = t
+        if (t < frozenUntil) return
+        onDwellClick?.let { if (dwell.onTick(t)) { Log.i(TAG, "dwell click"); it() } }
         // Room-frame rates when gravity is known, so wrist roll doesn't skew the direction.
         w[0] = x; w[1] = y; w[2] = z
         val up = sensors.gravity
@@ -88,6 +121,8 @@ class AirPointer(
         val pitch = pitchFilter.filter(t, yawPitch[1].toDouble()).toFloat()
         val d = mapper.update(dt, yaw, pitch) ?: return
         totalX += d[0]; totalY += d[1]; reports++
+        history.add(t, d[0], d[1])
+        dwell.onMove(t, d[0], d[1])
         send(buttons, d[0], d[1])
     }
 

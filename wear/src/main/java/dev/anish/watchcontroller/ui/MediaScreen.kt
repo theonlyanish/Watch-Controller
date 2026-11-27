@@ -66,6 +66,7 @@ import kotlin.math.abs
 fun MediaScreen(state: LinkState, sensors: SensorSource, onHosts: () -> Unit, onPointer: () -> Unit) {
     val haptics = rememberHaptics()
     val ctx = LocalContext.current
+    val resumed = rememberResumed()
 
     // Computer when connected, otherwise the watch's own media (phone / earbuds). See Output.
     fun send(usage: Int) {
@@ -194,11 +195,13 @@ fun MediaScreen(state: LinkState, sensors: SensorSource, onHosts: () -> Unit, on
                 .fillMaxSize()
                 .then(crown)
                 .then(knob)
-                .oneHandedGesture(
-                    gestureConfiguration = wristTurnConfig,
-                    onGestureLabel = null,
-                    onGesture = {},
-                ),
+                .thenIf(resumed) {
+                    oneHandedGesture(
+                        gestureConfiguration = wristTurnConfig,
+                        onGestureLabel = null,
+                        onGesture = {},
+                    )
+                },
             contentAlignment = Alignment.Center,
         ) {
             Column(
@@ -233,13 +236,15 @@ fun MediaScreen(state: LinkState, sensors: SensorSource, onHosts: () -> Unit, on
                         interactionSource = playInteraction,
                         modifier = Modifier
                             .size(72.dp)
-                            .oneHandedGesture(
-                                gestureConfiguration = pinchConfig,
-                                onGestureLabel = "play or pause",
-                                interactionSource = playInteraction,
-                                onGestureAvailable = { scope.launch { pinchHint.showIndicator() } },
-                                onGesture = { send(Consumer.PLAY_PAUSE) },
-                            ),
+                            .thenIf(resumed) {
+                                oneHandedGesture(
+                                    gestureConfiguration = pinchConfig,
+                                    onGestureLabel = "play or pause",
+                                    interactionSource = playInteraction,
+                                    onGestureAvailable = { scope.launch { pinchHint.showIndicator() } },
+                                    onGesture = { send(Consumer.PLAY_PAUSE) },
+                                )
+                            },
                     ) {
                         OneHandedGestureClickIndicator(
                             gestureConfiguration = pinchConfig,
