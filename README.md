@@ -1,30 +1,96 @@
 # Watch Controller
 
-Wear OS app that turns a Pixel Watch into a Bluetooth keyboard/mouse (HID Device profile) for a
-Windows PC or Mac. Nothing is installed on the computer.
+[![Tests](https://github.com/theonlyanish/Watch-Controller/actions/workflows/test.yml/badge.svg)](https://github.com/theonlyanish/Watch-Controller/actions/workflows/test.yml)
+
+A Wear OS app that turns a Pixel Watch into a Bluetooth mouse and media remote for a Windows PC
+or Mac. Point at the screen by moving your hand, click with a tap or a pinch, skip tracks with a
+flick of the wrist. Nothing is installed on the computer: the watch shows up as an ordinary
+Bluetooth HID device.
+
+<!-- Demo: add a short clip or GIF of the watch and the screen together here. -->
+
+## What it does
+
+- **Air pointer.** Hold the screen and move your hand to move the cursor. Tap to click, double-tap
+  to double-click, tap-and-hold to drag, turn the crown to scroll.
+- **One-handed mode.** The cursor follows the wrist with no hold, and clicks come from a double
+  pinch or from holding the cursor still.
+- **Media remote.** Crown for volume with a haptic tick per step, double pinch for play/pause,
+  hold and roll the wrist like a volume knob, flick the forearm for next/previous track.
+- **Works away from the computer.** With no computer connected, the same controls drive the
+  watch's own media (its player, or the phone and earbuds through Wear OS media controls).
+
+## How it works
+
+The watch registers as a composite HID device (a mouse plus a consumer-control collection for
+media keys) through Android's `BluetoothHidDevice` API, and sends relative reports from a
+foreground service. The interesting work is turning a noisy wrist gyroscope into a pointer that
+feels precise.
+
+**Room-frame motion, not watch-frame.** A gyroscope reports rotation about the watch's own axes,
+so a cursor driven by them goes diagonal as soon as the wrist is rolled. [`WorldRates`](wear/src/main/java/dev/anish/watchcontroller/input/WorldRates.kt)
+projects each gyro sample onto true vertical (from gravity) and onto the level axis across the
+forearm, so left/right and up/down mean the same thing however the wrist is turned.
+
+**Rate-based, clutched control.** Nothing is integrated into an absolute position, so there is no
+drift, and releasing and re-engaging never makes the cursor jump. Touch-down starts the gyro so it
+is warm, but the cursor only follows once the touch outlasts a tap; the jolt of the finger
+landing is discarded ([`AirPointer`](wear/src/main/java/dev/anish/watchcontroller/input/AirPointer.kt)).
+
+**Smoothing without lag.** Each axis runs through a [One Euro filter](wear/src/main/java/dev/anish/watchcontroller/input/OneEuro.kt)
+(Casiez et al., 2012): heavy smoothing when the hand is slow, to remove tremor, and almost none
+when it is fast, to avoid lag. [`PointerMapper`](wear/src/main/java/dev/anish/watchcontroller/input/PointerMapper.kt)
+then applies a soft deadband (a resting hand holds the cursor still, with no speed jump where
+motion starts) and a smoothstep acceleration curve, so small moves are precise and large ones
+cross the screen. Sub-pixel remainders and anything past one report's ±127 carry into the next
+report instead of being lost.
+
+**Clicking without moving the cursor.** A double pinch moves the wrist, and the system reports the
+gesture a moment later, by which time the cursor has drifted off target. The pointer keeps a short
+history of what it sent, rewinds the last 300 ms of motion, freezes briefly, then clicks
+([`OneHandClick`](wear/src/main/java/dev/anish/watchcontroller/input/OneHandClick.kt)).
+
+**Ordering on the sensor thread.** Moves are sent from the sensor thread. Drag start, release and
+the final button-up are posted to that same thread, so a late move report can never arrive after
+the button is released and turn a drag into a stray click.
+
+**Gestures that don't misfire.** The flick detector requires the yaw rate to cross a threshold,
+dominate the other axes, and sweep a minimum angle within a short window, then locks out the
+opposite direction so the return stroke doesn't fire too
+([`FlickDetector`](wear/src/main/java/dev/anish/watchcontroller/input/FlickDetector.kt)).
+
+The detection and mapping logic is plain Kotlin with no Android dependencies, and is covered by
+unit tests in [`wear/src/test`](wear/src/test/java/dev/anish/watchcontroller).
 
 ## Build and install
 
-Open in Android Studio and run the `wear` configuration on the watch, or:
+Requires Android Studio (or a JDK) and a Wear OS 3+ watch with developer mode on.
 
 ```
-gradlew :wear:installRelease
+./gradlew :wear:installRelease
 ```
 
-Release is signed with the debug key and is noticeably smoother than debug on watch hardware.
+Use the release build: it is noticeably smoother than debug on watch hardware. It is signed with
+the debug key so it installs straight from the build.
+
+Run the unit tests with:
+
+```
+./gradlew :wear:testDebugUnitTest
+```
 
 ## Pairing a computer (order matters)
 
 1. Open the app on the watch and allow Bluetooth. Leave it open: the computer only sees the
-   keyboard/mouse service while the app is registered.
+   mouse service while the app is registered.
 2. Bluetooth icon → **Add computer** to make the watch visible for two minutes.
 3. On the computer, add a Bluetooth device and pick the watch.
    - Windows: Settings → Bluetooth & devices → Add device → Bluetooth.
    - Mac: System Settings → Bluetooth, then Connect next to the watch.
 4. Confirm the code on both screens. The status line on the watch shows the computer's name.
 
-If the watch was paired with that computer before (or before a descriptor change), remove it on
-the computer first, then pair again. Computers cache the HID descriptor at pairing.
+If the watch was paired with that computer before, remove it on the computer first, then pair
+again. Computers cache the HID descriptor at pairing.
 
 After that, opening the app reconnects to the last computer. Switch computers from the list.
 
@@ -34,40 +100,45 @@ Windows also adds the watch as a Bluetooth headset (Hands-Free, A2DP, AVRCP). It
 volume keys from the watch to the watch's own headset volume instead of the speakers, and may
 make the watch the default communications device for calls. Once per PC:
 
-Control Panel → Devices and Printers → right-click Pixel Watch 4 → Properties → Services →
-untick everything except **Drivers for keyboard, mice, etc (HID)** and **WearableBt**:
-Advanced Audio Source, Handsfree Telephony, Handsfree Telephony Gateway, Remote Control and
-Remotely Controllable Device. Windows names these from the watch's side.
-
-## Away from the computer
-
-The buttons and crown follow the connection. With a computer connected they control it. With
-none (away from home, or the PC is off) they control the watch's own media: its player, or the
-phone and earbuds through Wear OS media controls. The status line says which: the computer's
-name, or "Watch media".
-
-## Layout
-
-```
-wear/src/main/java/dev/anish/watchcontroller/
-  hid/       descriptor, HidLink + foreground service, paired hosts
-  input/     sensor and crown mapping
-  feedback/  haptics
-  config/    tunables
-  ui/        activity and screens
-```
+Control Panel → Devices and Printers → right-click the watch → Properties → Services → untick
+everything except **Drivers for keyboard, mice, etc (HID)** and **WearableBt**: Advanced Audio
+Source, Handsfree Telephony, Handsfree Telephony Gateway, Remote Control and Remotely
+Controllable Device. Windows names these from the watch's side.
 
 ## Controls
 
 **Media screen** (start): play/pause and volume buttons; crown = volume; double pinch =
 play/pause; hold an empty area and roll the wrist = volume knob; flick the forearm out/in =
-next/previous track. Wrist turn doesn't exit.
+next/previous track. Wrist turn doesn't exit. The status line shows whether the controls are
+driving the computer (its name) or the watch ("Watch media").
 
 **Pointer screen** (mouse icon): hold anywhere and move the hand to move the cursor; tap to
 left-click (it waits 0.25 s for a second tap); tap twice to double-click; tap then hold and move
-to drag; crown = scroll wheel. Needs a connected computer. Music-note icon or swipe back
-returns to media. The "1 hand" button switches to hands-free pointing (no hold) with double
-pinch to click, or with hold-still (dwell) to click.
+to drag; crown = scroll wheel. Needs a connected computer. The music-note icon or a swipe back
+returns to media. The "1 hand" button switches to hands-free pointing with double pinch to
+click, or with hold-still (dwell) to click.
+
+## Project layout
+
+```
+wear/src/main/java/dev/anish/watchcontroller/
+  hid/       HID descriptor, Bluetooth link and foreground service, paired hosts
+  input/     sensors, filtering, pointer and gesture mapping
+  output/    routes media keys to the computer or the watch
+  feedback/  haptics
+  config/    tunables
+  ui/        activity and screens
+```
+
+## Limitations
+
+- Developed and tested on a Pixel Watch 4. Other watches should work
+  (Wear OS 3+, HID Device profile support), but gesture thresholds may need retuning.
+- Thresholds and gains in [`Tunables`](wear/src/main/java/dev/anish/watchcontroller/config/Tunables.kt)
+  were tuned by hand on the device, not fitted to recorded data.
+- One-handed gestures (double pinch, wrist turn) need Wear OS 7 or later; on older watches the
+  on-screen buttons still work.
+- The release build is signed with the debug key; it is not set up for Play Store distribution.
 
 ## License
 
