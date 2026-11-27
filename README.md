@@ -4,21 +4,21 @@
 
 A Wear OS app that turns a Pixel Watch into a Bluetooth mouse and media remote for a Windows PC
 or Mac. Point at the screen by moving your hand, click with a tap or a pinch, skip tracks with a
-flick of the wrist. Nothing is installed on the computer: the watch shows up as an ordinary
-Bluetooth HID device.
+flick of the wrist, and switch between computers by pointing your arm at the one you want.
+Nothing is installed on the computer: the watch shows up as an ordinary Bluetooth HID device.
 
 <!-- Demo: add a short clip or GIF of the watch and the screen together here. -->
 
 ## What it does
 
+- **Point to switch.** Aim your arm at another computer and the watch offers it ("→ Laptop");
+  tap to switch. Each computer's direction is saved once, from the compass.
 - **Air pointer.** Hold the screen and move your hand to move the cursor. Tap to click, double-tap
   to double-click, tap-and-hold to drag, turn the crown to scroll.
 - **One-handed mode.** The cursor follows the wrist with no hold, and clicks come from a double
   pinch or from holding the cursor still.
 - **Media remote.** Crown for volume with a haptic tick per step, double pinch for play/pause,
   hold and roll the wrist like a volume knob, flick the forearm for next/previous track.
-- **Point to switch.** Save the direction of each computer once, then point your arm at one to
-  switch to it.
 - **Works away from the computer.** With no computer connected, the same controls drive the
   watch's own media (its player, or the phone and earbuds through Wear OS media controls).
 
@@ -26,8 +26,16 @@ Bluetooth HID device.
 
 The watch registers as a composite HID device (a mouse plus a consumer-control collection for
 media keys) through Android's `BluetoothHidDevice` API, and sends relative reports from a
-foreground service. The interesting work is turning a noisy wrist gyroscope into a pointer that
-feels precise.
+foreground service. The interesting work is turning noisy wrist sensors into controls that feel
+precise.
+
+**Pointing at a computer to pick it.** The rotation vector (gyro, accelerometer and
+magnetometer) gives the forearm's compass heading. Each computer gets a saved heading, and the
+nearest one within 25° is the target ([`Aim`](wear/src/main/java/dev/anish/watchcontroller/input/Aim.kt)).
+Indoors, steel and electronics bend the magnetic field, so the heading isn't true north, but it
+repeats from the same spot, which is all matching needs. Headings are smoothed as unit vectors
+so passing through north doesn't swing the average the long way round. The compass only runs
+while the app is in front and at least one direction is saved.
 
 **Room-frame motion, not watch-frame.** A gyroscope reports rotation about the watch's own axes,
 so a cursor driven by them goes diagonal as soon as the wrist is rolled. [`WorldRates`](wear/src/main/java/dev/anish/watchcontroller/input/WorldRates.kt)
@@ -60,13 +68,6 @@ the button is released and turn a drag into a stray click.
 dominate the other axes, and sweep a minimum angle within a short window, then locks out the
 opposite direction so the return stroke doesn't fire too
 ([`FlickDetector`](wear/src/main/java/dev/anish/watchcontroller/input/FlickDetector.kt)).
-
-**Pointing at a computer to pick it.** The rotation vector (gyro, accelerometer and
-magnetometer) gives the forearm's compass heading. Each computer gets a saved heading, and the
-nearest one within 25° is the target ([`Aim`](wear/src/main/java/dev/anish/watchcontroller/input/Aim.kt)).
-Indoors, steel and electronics bend the magnetic field, so the heading isn't true north, but it
-repeats from the same spot, which is all matching needs. Headings are smoothed as unit vectors
-so passing through north doesn't swing the average the long way round.
 
 The detection and mapping logic is plain Kotlin with no Android dependencies, and is covered by
 unit tests in [`wear/src/test`](wear/src/test/java/dev/anish/watchcontroller).
@@ -101,14 +102,8 @@ Run the unit tests with:
 If the watch was paired with that computer before, remove it on the computer first, then pair
 again. Computers cache the HID descriptor at pairing.
 
-After that, opening the app reconnects to the last computer. Switch computers from the list.
-
-### Point to switch
-
-With more than one computer paired: Bluetooth icon → **Set directions**, then, standing where you
-usually use the watch, point your forearm at each computer and tap its name. Tap **Done**. From
-then on, **Point to switch** at the top of the list shows which computer you are aiming at; tap
-it to connect. If it says to wave the watch in a figure 8, the compass needs calibrating.
+After that, opening the app reconnects to the last computer. Pair each computer you want to
+switch between the same way.
 
 ### Windows: turn off the watch's audio services
 
@@ -121,12 +116,27 @@ everything except **Drivers for keyboard, mice, etc (HID)** and **WearableBt**: 
 Source, Handsfree Telephony, Handsfree Telephony Gateway, Remote Control and Remotely
 Controllable Device. Windows names these from the watch's side.
 
+## Point to switch
+
+**Set up once**, with two or more computers paired: Bluetooth icon → **Set directions**. Standing
+where you usually use the watch, point your forearm at each computer and tap its name, then tap
+**Done**.
+
+**Switch** from the media screen: aim your arm at another computer and the status line at the
+top changes to **→ its name**. Tap it to connect. Aim away and it goes back to the connected
+computer's name.
+
+The Bluetooth list has a **Point to switch** button that does the same, with a live readout of
+what you are aiming at. If it says to wave the watch in a figure 8, the compass needs
+calibrating.
+
 ## Controls
 
 **Media screen** (start): play/pause and volume buttons; crown = volume; double pinch =
 play/pause; hold an empty area and roll the wrist = volume knob; flick the forearm out/in =
 next/previous track. Wrist turn doesn't exit. The status line shows whether the controls are
-driving the computer (its name) or the watch ("Watch media").
+driving the computer (its name) or the watch ("Watch media"); aimed at another computer it
+shows "→ name", and tapping it switches.
 
 **Pointer screen** (mouse icon): hold anywhere and move the hand to move the cursor; tap to
 left-click (it waits 0.25 s for a second tap); tap twice to double-click; tap then hold and move

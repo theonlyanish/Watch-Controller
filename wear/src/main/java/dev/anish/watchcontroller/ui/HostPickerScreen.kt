@@ -33,6 +33,7 @@ import androidx.wear.compose.material3.Text
 import dev.anish.watchcontroller.config.Tunables
 import dev.anish.watchcontroller.feedback.rememberHaptics
 import dev.anish.watchcontroller.hid.HidLink
+import dev.anish.watchcontroller.hid.Host
 import dev.anish.watchcontroller.hid.HostStore
 import dev.anish.watchcontroller.hid.LinkState
 import dev.anish.watchcontroller.input.Aim
@@ -68,10 +69,9 @@ fun HostPickerScreen(state: LinkState, onPicked: () -> Unit, onQuit: () -> Unit)
     val reading by compass.reading.collectAsState()
     var headings by remember { mutableStateOf(HostStore.headings(ctx)) }
     var settingDirections by remember { mutableStateOf(false) }
-    val aimed = reading.degrees?.let { deg ->
-        Aim.nearest(deg, headings.filterKeys { a -> hosts.any { it.address == a } }, Tunables.AIM_TOLERANCE_DEG)
-    }
-    val aimedName = hosts.firstOrNull { it.address == aimed }?.name
+    val target = aimedHost(reading.degrees, headings, hosts)
+    val aimed = target?.address
+    val aimedName = target?.name
 
     val listState = rememberTransformingLazyColumnState()
     val pad = (LocalConfiguration.current.screenWidthDp * 0.10f).dp
@@ -188,6 +188,14 @@ fun HostPickerScreen(state: LinkState, onPicked: () -> Unit, onQuit: () -> Unit)
             }
         }
     }
+}
+
+/** The paired computer whose saved direction is nearest [degrees], within the tolerance. */
+internal fun aimedHost(degrees: Float?, headings: Map<String, Float>, hosts: List<Host>): Host? {
+    if (degrees == null) return null
+    val paired = headings.filterKeys { a -> hosts.any { it.address == a } }
+    val address = Aim.nearest(degrees, paired, Tunables.AIM_TOLERANCE_DEG) ?: return null
+    return hosts.firstOrNull { it.address == address }
 }
 
 private fun aimStatus(noneSet: Boolean, reading: HeadingReading, aimedName: String?): String = when {

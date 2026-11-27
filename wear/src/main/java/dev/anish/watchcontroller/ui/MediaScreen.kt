@@ -57,6 +57,12 @@ import androidx.wear.compose.material3.onehandedgesture.oneHandedGesture
 import androidx.wear.compose.material3.onehandedgesture.rememberOneHandedGestureConfiguration
 import kotlinx.coroutines.launch
 import dev.anish.watchcontroller.hid.Consumer
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.collectAsState
+import dev.anish.watchcontroller.hid.HidLink
+import dev.anish.watchcontroller.hid.Host
+import dev.anish.watchcontroller.hid.HostStore
+import dev.anish.watchcontroller.input.HeadingSource
 import dev.anish.watchcontroller.hid.LinkState
 import dev.anish.watchcontroller.input.DetentAccumulator
 import dev.anish.watchcontroller.output.Output
@@ -174,6 +180,25 @@ fun MediaScreen(state: LinkState, sensors: SensorSource, onHosts: () -> Unit, on
         }
     }
 
+    // Point to switch: while this screen is in front, and only if some computer has a saved
+    // direction, the compass runs and the status line offers the computer the arm is aimed at.
+    val compass = remember { HeadingSource(ctx) }
+    var hosts by remember { mutableStateOf(emptyList<Host>()) }
+    var headings by remember { mutableStateOf(emptyMap<String, Float>()) }
+    LifecycleResumeEffect(compass) {
+        hosts = HostStore.paired(ctx)
+        headings = HostStore.headings(ctx) // may have changed on the Computers screen
+        if (headings.isNotEmpty()) compass.start()
+        onPauseOrDispose { compass.stop() }
+    }
+    val reading by compass.reading.collectAsState()
+    val linkedAddress = when (state) {
+        is LinkState.Connected -> state.host.address
+        is LinkState.Connecting -> state.host.address
+        else -> null
+    }
+    val switchTo = aimedHost(reading.degrees, headings, hosts)?.takeIf { it.address != linkedAddress }
+
     // One-handed gestures (Wear OS 7+; the library no-ops on older watches, leaving the buttons).
     // Double pinch = the play/pause button. Wrist turn is claimed with a no-op so a flick (the
     // next/previous gesture) never backs out of the app.
@@ -209,17 +234,31 @@ fun MediaScreen(state: LinkState, sensors: SensorSource, onHosts: () -> Unit, on
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 // Says where the buttons go: the computer's name, or the watch's own media.
-                // Link problems are shown on the Computers screen.
+                // Link problems are shown on the Computers screen. While the arm is aimed at
+                // another computer, it offers that one instead: tap to switch.
+                val offer = switchTo.takeIf { !knobHeld && flickLabel == null }
                 Text(
                     when {
                         knobHeld -> "Roll to change volume"
                         flickLabel != null -> flickLabel!!
+                        offer != null -> "→ ${offer.name}"
                         state is LinkState.Connected -> state.host.name
                         else -> "Watch media"
                     },
-                    modifier = Modifier.padding(horizontal = 36.dp),
+                    modifier = Modifier
+                        .padding(horizontal = 36.dp)
+                        .thenIf(offer != null) {
+                            clickable(onClickLabel = "Switch computer") {
+                                offer?.let {
+                                    haptics.click()
+                                    HidLink.connect(it.address)
+                                }
+                            }
+                        }
+                        .padding(vertical = 4.dp),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (offer != null) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
