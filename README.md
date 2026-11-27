@@ -68,3 +68,7 @@ left-click (it waits 0.25 s for a second tap); tap twice to double-click; tap th
 to drag; crown = scroll wheel. Needs a connected computer. Music-note icon or swipe back
 returns to media. The "1 hand" button switches to hands-free pointing (no hold) with double
 pinch to click, or with hold-still (dwell) to click.
+
+## License
+
+[MIT](LICENSE)
