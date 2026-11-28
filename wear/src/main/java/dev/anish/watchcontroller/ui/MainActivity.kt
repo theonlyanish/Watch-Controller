@@ -1,6 +1,7 @@
 package dev.anish.watchcontroller.ui
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -44,27 +45,50 @@ import dev.anish.watchcontroller.input.SensorSource
 //   tuning     live-edit the per-wearer values
 //   calibrate  wizard that sets them from the wearer's movements (first launch too)
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** "media" or "pointer": the screen to open (from the tile). */
+        const val EXTRA_MODE = "mode"
+    }
+
     private var permitted by mutableStateOf(false)
+
+    // nonce re-triggers navigation when the same mode is requested again from the tile
+    private data class ModeRequest(val mode: String, val nonce: Int)
+    private var request by mutableStateOf(ModeRequest(LastMode.MEDIA, 0))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Settings.load(this)
         permitted = HidLink.hasConnectPermission(this)
+        // A cold launch from the launcher also goes back to the last mode.
+        request = ModeRequest(intent?.getStringExtra(EXTRA_MODE) ?: LastMode.get(this), 0)
         setContent {
             MaterialTheme {
                 AppScaffold {
-                    if (permitted) ControllerApp(onQuit = ::quit)
+                    if (permitted) ControllerApp(request.mode, request.nonce, onQuit = ::quit)
                     else PermissionScreen(onGranted = { permitted = true; onStart() })
                 }
             }
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(EXTRA_MODE)?.let { request = ModeRequest(it, request.nonce + 1) }
+    }
+
     override fun onStart() {
         super.onStart()
+        HidLink.uiVisible = true
         if (!HidLink.hasConnectPermission(this)) return
         HidService.start(this)
         HidLink.ensureConnected()
+    }
+
+    override fun onStop() {
+        HidLink.uiVisible = false
+        HidLink.touch() // the idle clock starts when the app leaves the screen
+        super.onStop()
     }
 
     private fun quit() {
@@ -74,7 +98,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ControllerApp(onQuit: () -> Unit) {
+private fun ControllerApp(mode: String, nonce: Int, onQuit: () -> Unit) {
     val nav = rememberSwipeDismissableNavController()
     val state by HidLink.state.collectAsState()
     // One gyro source for every screen; it only runs while some screen has a listener on it.
@@ -84,6 +108,7 @@ private fun ControllerApp(onQuit: () -> Unit) {
 
     SwipeDismissableNavHost(navController = nav, startDestination = "media") {
         composable("media") {
+            RememberAsLastMode(LastMode.MEDIA)
             MediaScreen(
                 state, sensors,
                 onHosts = { nav.navigate("hosts") },
@@ -91,7 +116,8 @@ private fun ControllerApp(onQuit: () -> Unit) {
             )
         }
         composable("pointer") {
-            PointerScreen(state, sensors, onMedia = { nav.popBackStack() })
+            RememberAsLastMode(LastMode.POINTER)
+            PointerScreen(state, sensors, onMedia = { nav.popBackStack("media", inclusive = false) })
         }
         composable("hosts") {
             HostPickerScreen(
@@ -110,9 +136,26 @@ private fun ControllerApp(onQuit: () -> Unit) {
     }
 
     // A fresh install starts with the calibration wizard (it can be skipped with "Not now").
-    LaunchedEffect(Unit) {
-        if (!Settings.current.calibrationOffered) nav.navigate("calibrate")
+    // Otherwise open the requested mode: the tile's choice, or the last mode on a cold launch.
+    // Pointer sits on top of media so swiping back from it still lands on media.
+    LaunchedEffect(mode, nonce) {
+        if (!Settings.current.calibrationOffered) {
+            nav.navigate("calibrate")
+            return@LaunchedEffect
+        }
+        when (mode) {
+            LastMode.POINTER -> nav.navigate("pointer") { popUpTo("media"); launchSingleTop = true }
+            LastMode.MEDIA -> nav.popBackStack("media", inclusive = false)
+        }
     }
+}
+
+/** Records [mode] as the last mode whenever this screen is in front. */
+@Composable
+private fun RememberAsLastMode(mode: String) {
+    val ctx = LocalContext.current
+    val resumed = rememberResumed()
+    LaunchedEffect(resumed) { if (resumed) LastMode.set(ctx, mode) }
 }
 
 private val RUNTIME_PERMISSIONS = buildList {

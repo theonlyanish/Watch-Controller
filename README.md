@@ -167,6 +167,13 @@ pointer still zone and speeds, and dwell time; changes apply to the next gesture
 calibration wizard (first launch, or Tuning → Calibrate again) sets the knob, flick and still
 zone from your own movements.
 
+**Tile**: add "Watch Controller" from the watch's tile list. It shows the connected computer
+and opens Media or Pointer; the mode used last is highlighted, and the launcher also reopens it.
+
+**Auto-off**: the link stops (and frees the watch's Bluetooth/battery) after 10 minutes with
+nothing sent while the app is closed, or 15 seconds after the watch leaves the wrist, including
+on the charger. Opening the app reconnects. The Computers screen shows battery used this session.
+
 ## Project layout
 
 ```

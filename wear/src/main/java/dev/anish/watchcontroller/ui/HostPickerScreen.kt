@@ -32,6 +32,9 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import dev.anish.watchcontroller.config.Tunables
 import dev.anish.watchcontroller.feedback.rememberHaptics
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import dev.anish.watchcontroller.hid.BatterySession
 import dev.anish.watchcontroller.hid.HidLink
 import dev.anish.watchcontroller.hid.Host
 import dev.anish.watchcontroller.hid.HostStore
@@ -58,6 +61,7 @@ fun HostPickerScreen(
 ) {
     val ctx = LocalContext.current
     val haptics = rememberHaptics()
+    val battery by BatterySession.summary.collectAsState()
     // Re-read on state changes so a computer that just paired shows up.
     val hosts = remember(state) { HostStore.paired(ctx) }
     val current = when (state) {
@@ -227,6 +231,17 @@ fun HostPickerScreen(
                     label = { Text("Add computer") },
                     secondaryLabel = { Text("Make watch visible") },
                 )
+            }
+            battery?.let { b ->
+                item {
+                    Text(
+                        "Battery this session: $b",
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
             item {
                 FilledTonalButton(

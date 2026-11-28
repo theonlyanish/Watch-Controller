@@ -17,8 +17,17 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
+import dev.anish.watchcontroller.ui.ControllerTile
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -75,6 +84,17 @@ object HidLink {
     @Volatile private var connected: BluetoothDevice? = null
 
     val isConnected get() = connected != null
+
+    /** True while the app's activity is on screen (set by MainActivity). */
+    @Volatile var uiVisible = false
+
+    /** Last time anything was sent (or the UI left the screen), for the idle auto-off. */
+    @Volatile var lastActivity = SystemClock.elapsedRealtime()
+        private set
+
+    fun touch() {
+        lastActivity = SystemClock.elapsedRealtime()
+    }
 
     // ---- lifecycle --------------------------------------------------------------------------
 
@@ -208,6 +228,7 @@ object HidLink {
     /** Press and release one consumer key. False when no computer is connected. */
     fun tap(usage: Int): Boolean {
         if (connected == null) return false
+        touch()
         sender.execute { tapNow(usage) }
         return true
     }
@@ -218,6 +239,7 @@ object HidLink {
      */
     fun volumeStep(up: Boolean): Boolean {
         if (connected == null) return false
+        touch()
         val dir = if (up) 1 else -1
         synchronized(volLock) {
             if (volPending * dir < 0) volPending = 0
@@ -248,12 +270,14 @@ object HidLink {
     fun mouse(buttons: Int, dx: Int, dy: Int, wheel: Int = 0): Boolean {
         val d = connected ?: return false
         val h = hid ?: return false
+        lastActivity = SystemClock.elapsedRealtime()
         return h.sendReport(d, HidDescriptor.ID_MOUSE, HidDescriptor.mouse(buttons, dx, dy, wheel))
     }
 
     /** Left click(s): press, hold, release, gap. False when no computer is connected. */
     fun click(times: Int = 1): Boolean {
         if (connected == null) return false
+        touch()
         sender.execute {
             repeat(times) {
                 mouse(BUTTON_LEFT, 0, 0)
@@ -334,8 +358,50 @@ class HidService : Service() {
         scope.launch {
             HidLink.state.collect {
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(it))
+                ControllerTile.requestRefresh(this@HidService)
             }
         }
+
+        // Auto-off: nothing sent for a while with the app off screen, or the watch off the
+        // wrist. Stopping the service disconnects and unregisters; opening the app reconnects.
+        HidLink.touch()
+        BatterySession.start(this)
+        scope.launch {
+            var ticks = 0
+            while (true) {
+                delay(30_000)
+                val idle = SystemClock.elapsedRealtime() - HidLink.lastActivity
+                if (!HidLink.uiVisible && idle >= Tunables.AUTO_OFF_IDLE_MS) {
+                    autoOff("idle ${idle / 60_000} min")
+                    return@launch
+                }
+                if (++ticks % 10 == 0) BatterySession.update(this@HidService) // every 5 minutes
+            }
+        }
+        val sm = getSystemService(SensorManager::class.java)
+        val offBody = sm.getDefaultSensor(Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT, true)
+            ?: sm.getDefaultSensor(Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT)
+        if (offBody != null) sm.registerListener(offBodyListener, offBody, SensorManager.SENSOR_DELAY_NORMAL)
+    }
+
+    private var offWristJob: Job? = null
+
+    // 1.0 = on the wrist, 0.0 = off. A short grace period covers adjusting the strap.
+    private val offBodyListener = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            val onWrist = e.values[0] != 0f
+            offWristJob?.cancel()
+            offWristJob = if (onWrist) null else scope.launch {
+                delay(Tunables.OFF_WRIST_GRACE_MS)
+                autoOff("off the wrist")
+            }
+        }
+        override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
+    }
+
+    private fun autoOff(reason: String) {
+        Log.i("HidService", "auto-off: $reason")
+        stopSelf()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -349,9 +415,12 @@ class HidService : Service() {
     }
 
     override fun onDestroy() {
+        BatterySession.update(this)
+        getSystemService(SensorManager::class.java).unregisterListener(offBodyListener)
         scope.cancel()
         unregisterReceiver(btReceiver)
         HidLink.stop()
+        ControllerTile.requestRefresh(this)
         super.onDestroy()
     }
 
@@ -388,4 +457,35 @@ class HidService : Service() {
             .apply(applicationContext)
         return builder.build()
     }
+}
+
+/**
+ * Battery use while the link is up, for judging what a session costs. Starts when the service
+ * starts, updates every 5 minutes and when it stops; shown on the Computers screen and logged
+ * under "Battery".
+ */
+object BatterySession {
+    private var startMs = 0L
+    private var startPct = -1
+    private val _summary = MutableStateFlow<String?>(null)
+    val summary: StateFlow<String?> = _summary
+
+    fun start(ctx: Context) {
+        startMs = SystemClock.elapsedRealtime()
+        startPct = level(ctx)
+        update(ctx)
+    }
+
+    fun update(ctx: Context) {
+        if (startMs == 0L) return
+        val mins = (SystemClock.elapsedRealtime() - startMs) / 60_000
+        val pct = level(ctx)
+        val charging = ctx.getSystemService(BatteryManager::class.java).isCharging
+        val text = "$mins min: $startPct% → $pct%" + if (charging) " (charging)" else ""
+        _summary.value = text
+        Log.i("Battery", "session $text")
+    }
+
+    private fun level(ctx: Context) =
+        ctx.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
 }

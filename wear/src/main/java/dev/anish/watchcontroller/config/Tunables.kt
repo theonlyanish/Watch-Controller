@@ -132,6 +132,14 @@ object Tunables {
     /** A touch shorter than this is a click; longer, and the cursor follows the wrist. */
     const val POINTER_TAP_MS = 180L
 
+    // ---- auto-off ----------------------------------------------------------------------------
+
+    /** Stop the link after this long with nothing sent and the app off screen. */
+    const val AUTO_OFF_IDLE_MS = 10 * 60_000L
+
+    /** Stop the link once the watch has been off the wrist this long (strap adjustments pass). */
+    const val OFF_WRIST_GRACE_MS = 15_000L
+
     /** Gyro sample period while the clutch is held, microseconds (100 Hz). */
     const val GYRO_PERIOD_US = 10_000
 
