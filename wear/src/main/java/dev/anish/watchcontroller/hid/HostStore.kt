@@ -3,6 +3,7 @@ package dev.anish.watchcontroller.hid
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import dev.anish.watchcontroller.input.ScreenSpan
 
 data class Host(val address: String, val name: String)
 
@@ -25,12 +26,29 @@ object HostStore {
             .mapNotNull { (k, v) -> (v as? Float)?.let { k.removePrefix(HEADING_PREFIX) to it } }
             .toMap()
 
-    fun setHeading(ctx: Context, address: String, degrees: Float) {
+    /** Saved screen edges of each computer, for cursor flow. */
+    fun spans(ctx: Context): Map<String, ScreenSpan> {
+        val all = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all
+        return all.keys.filter { it.startsWith(LEFT_PREFIX) }.mapNotNull { k ->
+            val address = k.removePrefix(LEFT_PREFIX)
+            val left = all[k] as? Float ?: return@mapNotNull null
+            val right = all[RIGHT_PREFIX + address] as? Float ?: return@mapNotNull null
+            address to ScreenSpan(left, right)
+        }.toMap()
+    }
+
+    /** Saves the screen's edges, and its centre as the point-to-switch direction. */
+    fun setSpan(ctx: Context, address: String, span: ScreenSpan) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putFloat(HEADING_PREFIX + address, degrees).apply()
+            .putFloat(LEFT_PREFIX + address, span.left)
+            .putFloat(RIGHT_PREFIX + address, span.right)
+            .putFloat(HEADING_PREFIX + address, span.center)
+            .apply()
     }
 
     private const val HEADING_PREFIX = "heading_"
+    private const val LEFT_PREFIX = "edge_left_"
+    private const val RIGHT_PREFIX = "edge_right_"
 
     /** Bonded devices, last-used first. Includes the phone; the picker shows them all. */
     @SuppressLint("MissingPermission") // callers only reach this after BLUETOOTH_CONNECT is granted

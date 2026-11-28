@@ -145,4 +145,21 @@ object Tunables {
 
     /** Heading smoothing per sample at UI rate (about 15 Hz); higher follows faster. */
     const val AIM_SMOOTHING = 0.3f
+
+    // ---- cursor flow between computers --------------------------------------------------------
+
+    /** The arm must be this far past the current screen's edge to hop (compass noise is ~5). */
+    const val FLOW_EXIT_MARGIN_DEG = 8f
+
+    /** ...and within this much of the next screen's span. */
+    const val FLOW_ENTRY_SLACK_DEG = 5f
+
+    /** No second hop for this long, so a hop can't bounce straight back. */
+    const val FLOW_COOLDOWN_MS = 1500L
+
+    /** A screen narrower than this as seen from the user was probably two taps at one edge. */
+    const val FLOW_MIN_SCREEN_DEG = 4f
+
+    /** Full-speed reports sent after a hop to pin the cursor to the edge it came in from. */
+    const val FLOW_PIN_REPORTS = 30
 }

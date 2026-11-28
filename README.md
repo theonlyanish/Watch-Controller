@@ -11,6 +11,9 @@ Nothing is installed on the computer: the watch shows up as an ordinary Bluetoot
 
 ## What it does
 
+- **Cursor flow between computers.** In pointer mode, swing your arm off the edge of one screen
+  toward another computer and the cursor carries on there, entering from the edge you crossed.
+  Like a multi-computer mouse, but nothing is installed and your arm decides where it goes.
 - **Point to switch.** Aim your arm at another computer and the watch offers it with a tick and
   a "Tap: → Laptop" chip; tap to switch. Each computer's direction is saved once, from the
   compass.
@@ -29,6 +32,14 @@ The watch registers as a composite HID device (a mouse plus a consumer-control c
 media keys) through Android's `BluetoothHidDevice` API, and sends relative reports from a
 foreground service. The interesting work is turning noisy wrist sensors into controls that feel
 precise.
+
+**Carrying the cursor between computers.** HID reports are relative, so the watch never knows
+where the cursor is. It doesn't need to: each screen is saved as a span of compass headings, and
+once the arm is 8° past the current screen's edge and inside another's span, the cursor is
+already pinned against that edge by the host. The watch switches to the other computer, then
+sends a burst of full-speed reports toward the edge it entered from, so the cursor appears there
+and follows on. Requiring the arm to be inside the target span gives hysteresis for free, and a
+short cooldown stops a hop bouncing straight back ([`CursorFlow`](wear/src/main/java/dev/anish/watchcontroller/input/CursorFlow.kt)).
 
 **Pointing at a computer to pick it.** The rotation vector (gyro, accelerometer and
 magnetometer) gives the forearm's compass heading. Each computer gets a saved heading, and the
@@ -117,11 +128,17 @@ everything except **Drivers for keyboard, mice, etc (HID)** and **WearableBt**: 
 Source, Handsfree Telephony, Handsfree Telephony Gateway, Remote Control and Remotely
 Controllable Device. Windows names these from the watch's side.
 
-## Point to switch
+## Cursor flow and point to switch
 
 **Set up once**, with two or more computers paired: Bluetooth icon → **Set directions**. Standing
-where you usually use the watch, point your forearm at each computer and tap its name, then tap
-**Done**.
+where you usually use the watch, tap a computer, point your forearm at the left edge of its
+screen and tap **Save left edge**, then do the same for the right edge. Repeat for each
+computer, then tap **Done**.
+
+**Cursor flow** in pointer mode: while the cursor is following your arm, keep swinging past the
+edge of the screen toward the next computer. The watch clicks, switches to that computer, and
+pins the cursor to the edge you came in from, so it carries on from there. Swing back to return.
+It pauses while dragging, since the held button can't follow.
 
 **Switch** from the media screen: aim your arm at another computer and the status line at the
 top turns into a **Tap: → its name** chip, with a light tick. Tap it to connect. Aim away and it
@@ -167,6 +184,8 @@ wear/src/main/java/dev/anish/watchcontroller/
   on-screen buttons still work.
 - Point to switch uses the magnetometer, so directions are only repeatable from roughly where
   they were saved, and computers need to be at least about 50° apart as seen from there.
+- Cursor flow takes the length of a Bluetooth reconnect (about 1-2 s) to hop, and enters the new
+  screen at the right edge but not at the same height, since the watch can't see the cursor.
 - The release build is signed with the debug key; it is not set up for Play Store distribution.
 
 ## License

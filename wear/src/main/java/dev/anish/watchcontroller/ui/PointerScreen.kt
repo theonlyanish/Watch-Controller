@@ -51,6 +51,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import dev.anish.watchcontroller.input.SensorSource
+import android.os.SystemClock
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
+import dev.anish.watchcontroller.hid.HostStore
+import dev.anish.watchcontroller.input.CursorFlow
+import dev.anish.watchcontroller.input.Edge
+import dev.anish.watchcontroller.input.HeadingSource
+import dev.anish.watchcontroller.input.ScreenSpan
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private enum class Mode { IDLE, POINTING, DRAGGING }
 
@@ -98,6 +108,51 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
             pointer.release()
         }
     }
+    // Cursor flow: swinging the arm past the edge of this computer's screen toward another
+    // computer's moves the pointer there. The compass runs only with two or more screens saved.
+    val ctx = LocalContext.current
+    val compass = remember { HeadingSource(ctx) }
+    var spans by remember { mutableStateOf(emptyMap<String, ScreenSpan>()) }
+    var hostNames by remember { mutableStateOf(emptyMap<String, String>()) }
+    LifecycleResumeEffect(compass) {
+        spans = HostStore.spans(ctx)
+        hostNames = HostStore.paired(ctx).associate { it.address to it.name }
+        if (spans.size >= 2) compass.start()
+        onPauseOrDispose { compass.stop() }
+    }
+    val reading by compass.reading.collectAsState()
+    val flow = remember {
+        CursorFlow(Tunables.FLOW_EXIT_MARGIN_DEG, Tunables.FLOW_ENTRY_SLACK_DEG, Tunables.FLOW_COOLDOWN_MS)
+    }
+    var hop by remember { mutableStateOf<CursorFlow.Hop?>(null) }
+    LaunchedEffect(reading) {
+        val heading = reading.degrees ?: return@LaunchedEffect
+        val here = (state as? LinkState.Connected)?.host?.address ?: return@LaunchedEffect
+        // Only while the cursor is following the arm, and never mid-drag (the button can't follow).
+        val following = mode == Mode.POINTING || oneHand != OneHand.OFF
+        if (!following || hop != null) return@LaunchedEffect
+        val next = flow.check(heading, SystemClock.elapsedRealtime(), here, spans) ?: return@LaunchedEffect
+        hop = next
+        haptics.click()
+        HidLink.connect(next.target)
+    }
+    // Once the new computer is connected, pin the cursor to the edge it came in from.
+    LaunchedEffect(state, hop) {
+        val h = hop ?: return@LaunchedEffect
+        if (state is LinkState.Connected && state.host.address == h.target) {
+            delay(150) // let the host settle on the new link
+            val dx = if (h.enterFrom == Edge.LEFT) -127 else 127
+            withContext(Dispatchers.IO) {
+                repeat(Tunables.FLOW_PIN_REPORTS) { HidLink.mouse(0, dx, 0); delay(8) }
+            }
+            haptics.tick()
+            hop = null
+        }
+    }
+    LaunchedEffect(hop) {
+        if (hop != null) { delay(6_000); hop = null } // the switch failed; stop waiting
+    }
+
     val pinchConfig = rememberOneHandedGestureConfiguration(
         action = OneHandedGestureAction.Primary,
         gestureId = "pointer_click",
@@ -205,7 +260,11 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    if (state is LinkState.Connected) state.host.name else "No computer connected",
+                    when {
+                        hop != null -> "→ ${hostNames[hop?.target] ?: "next computer"}"
+                        state is LinkState.Connected -> state.host.name
+                        else -> "No computer connected"
+                    },
                     modifier = Modifier.padding(horizontal = 36.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

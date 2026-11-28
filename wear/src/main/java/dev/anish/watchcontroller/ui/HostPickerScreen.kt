@@ -39,6 +39,7 @@ import dev.anish.watchcontroller.hid.LinkState
 import dev.anish.watchcontroller.input.Aim
 import dev.anish.watchcontroller.input.HeadingReading
 import dev.anish.watchcontroller.input.HeadingSource
+import dev.anish.watchcontroller.input.ScreenSpan
 
 /**
  * Paired devices (computers and the phone alike; Android doesn't say which is which), plus the
@@ -68,7 +69,11 @@ fun HostPickerScreen(state: LinkState, onPicked: () -> Unit, onQuit: () -> Unit)
     }
     val reading by compass.reading.collectAsState()
     var headings by remember { mutableStateOf(HostStore.headings(ctx)) }
+    var spans by remember { mutableStateOf(HostStore.spans(ctx)) }
     var settingDirections by remember { mutableStateOf(false) }
+    // Screen capture for one computer: its left edge, then its right edge.
+    var capturing by remember { mutableStateOf<Host?>(null) }
+    var leftEdge by remember { mutableStateOf<Float?>(null) }
     val target = aimedHost(reading.degrees, headings, hosts)
     val aimed = target?.address
     val aimedName = target?.name
@@ -112,10 +117,53 @@ fun HostPickerScreen(state: LinkState, onPicked: () -> Unit, onQuit: () -> Unit)
                     },
                 )
             }
+            val capture = capturing
+            if (capture != null) {
+                val side = if (leftEdge == null) "left" else "right"
+                item {
+                    Text(
+                        if (reading.degrees == null) "Hold your arm level"
+                        else "Point at the $side edge of ${capture.name}'s screen",
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                item {
+                    Button(
+                        onClick = {
+                            val deg = reading.degrees
+                            if (deg == null) { haptics.fail(); return@Button }
+                            val left = leftEdge
+                            if (left == null) {
+                                leftEdge = deg
+                                haptics.click()
+                                return@Button
+                            }
+                            val span = ScreenSpan.of(left, deg)
+                            if (span.width < Tunables.FLOW_MIN_SCREEN_DEG) { haptics.fail(); return@Button }
+                            HostStore.setSpan(ctx, capture.address, span)
+                            headings = HostStore.headings(ctx)
+                            spans = HostStore.spans(ctx)
+                            capturing = null; leftEdge = null
+                            haptics.click()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Save $side edge") },
+                    )
+                }
+                item {
+                    OutlinedButton(
+                        onClick = { capturing = null; leftEdge = null },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        label = { Text("Cancel") },
+                    )
+                }
+                return@TransformingLazyColumn
+            }
             if (settingDirections) item {
                 Text(
-                    if (reading.degrees == null) "Hold your arm level"
-                    else "Point at a computer, then tap it",
+                    "Tap a computer to set where its screen is",
                     modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                     style = MaterialTheme.typography.labelSmall,
                     textAlign = TextAlign.Center,
@@ -132,11 +180,7 @@ fun HostPickerScreen(state: LinkState, onPicked: () -> Unit, onQuit: () -> Unit)
                 Button(
                     onClick = {
                         if (settingDirections) {
-                            val deg = reading.degrees
-                            if (deg == null) { haptics.fail(); return@Button }
-                            HostStore.setHeading(ctx, h.address, deg)
-                            headings = HostStore.headings(ctx)
-                            haptics.click()
+                            capturing = h; leftEdge = null
                             return@Button
                         }
                         if (!isCurrent) HidLink.connect(h.address)
@@ -146,8 +190,15 @@ fun HostPickerScreen(state: LinkState, onPicked: () -> Unit, onQuit: () -> Unit)
                     colors = colors,
                     label = { Text(h.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = when {
-                        settingDirections ->
-                            ({ Text(if (h.address in headings) "Direction set" else "No direction") })
+                        settingDirections -> ({
+                            Text(
+                                when (h.address) {
+                                    in spans -> "Screen set"
+                                    in headings -> "Direction only"
+                                    else -> "Not set"
+                                },
+                            )
+                        })
                         state is LinkState.Connected && isCurrent -> ({ Text("Connected") })
                         state is LinkState.Connecting && isCurrent -> ({ Text("Connecting…") })
                         h.address == HostStore.last(ctx) -> ({ Text("Last used") })
@@ -161,7 +212,7 @@ fun HostPickerScreen(state: LinkState, onPicked: () -> Unit, onQuit: () -> Unit)
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     label = { Text(if (settingDirections) "Done" else "Set directions") },
                     secondaryLabel =
-                        if (settingDirections) null else ({ Text("For point to switch") }),
+                        if (settingDirections) null else ({ Text("Point to switch, cursor flow") }),
                 )
             }
             item {
