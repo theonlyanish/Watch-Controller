@@ -42,6 +42,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.onehandedgesture.OneHandedGesturePriority
@@ -96,6 +97,13 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
     var oneHand by remember { mutableStateOf(OneHand.OFF) }
     val connected = state is LinkState.Connected
     val resumed = rememberResumed()
+    // Hands-free pointing has no touches to keep the screen awake, and the link now stops once
+    // the app leaves the screen, so hold the screen on while a one-hand mode is active.
+    val view = LocalView.current
+    DisposableEffect(oneHand) {
+        view.keepScreenOn = oneHand != OneHand.OFF
+        onDispose { view.keepScreenOn = false }
+    }
     LifecycleResumeEffect(oneHand, connected) {
         if (oneHand != OneHand.OFF && connected) {
             pointer.onDwellClick =

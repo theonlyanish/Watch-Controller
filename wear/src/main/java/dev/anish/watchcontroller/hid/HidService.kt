@@ -31,7 +31,6 @@ import kotlinx.coroutines.delay
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import androidx.wear.ongoing.OngoingActivity
 import dev.anish.watchcontroller.R
 import dev.anish.watchcontroller.config.Tunables
 import dev.anish.watchcontroller.ui.MainActivity
@@ -310,12 +309,15 @@ object HidLink {
 }
 
 /**
- * Foreground service that keeps the process, and so the HID registration and host link, alive
- * while the screen is off. Shows as an ongoing activity so the app is one tap from the watch face.
+ * Foreground service that holds the HID registration and host link while the app is open, and
+ * for a short grace period after it closes (a glance at a notification or a screen timeout
+ * shouldn't force a reconnect). No ongoing activity: nothing about the link shows on the watch
+ * face, and the notification Android requires is minimum priority.
  */
 class HidService : Service() {
     companion object {
-        private const val CHANNEL = "link"
+        private const val CHANNEL = "link_quiet"
+        private const val OLD_CHANNEL = "link" // low priority, from before; removed on start
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "dev.anish.watchcontroller.STOP"
 
@@ -344,9 +346,12 @@ class HidService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, "Computer link", NotificationManager.IMPORTANCE_LOW)
-        )
+        getSystemService(NotificationManager::class.java).apply {
+            deleteNotificationChannel(OLD_CHANNEL)
+            createNotificationChannel(
+                NotificationChannel(CHANNEL, "Computer link", NotificationManager.IMPORTANCE_MIN)
+            )
+        }
         startForeground(
             NOTIFICATION_ID, notification(HidLink.state.value),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
@@ -362,20 +367,22 @@ class HidService : Service() {
             }
         }
 
-        // Auto-off: nothing sent for a while with the app off screen, or the watch off the
-        // wrist. Stopping the service disconnects and unregisters; opening the app reconnects.
+        // The link lives only while the app is in use: it stops APP_CLOSED_GRACE_MS after the
+        // app leaves the screen (nothing can be sent from outside the app, so lastActivity is
+        // when it left), or once the watch is off the wrist. Stopping disconnects and
+        // unregisters; opening the app (or tapping the tile) reconnects.
         HidLink.touch()
         BatterySession.start(this)
         scope.launch {
             var ticks = 0
             while (true) {
-                delay(30_000)
-                val idle = SystemClock.elapsedRealtime() - HidLink.lastActivity
-                if (!HidLink.uiVisible && idle >= Tunables.AUTO_OFF_IDLE_MS) {
-                    autoOff("idle ${idle / 60_000} min")
+                delay(5_000)
+                val away = SystemClock.elapsedRealtime() - HidLink.lastActivity
+                if (!HidLink.uiVisible && away >= Tunables.APP_CLOSED_GRACE_MS) {
+                    autoOff("app closed ${away / 1000} s")
                     return@launch
                 }
-                if (++ticks % 10 == 0) BatterySession.update(this@HidService) // every 5 minutes
+                if (++ticks % 60 == 0) BatterySession.update(this@HidService) // every 5 minutes
             }
         }
         val sm = getSystemService(SensorManager::class.java)
@@ -449,12 +456,8 @@ class HidService : Service() {
             .setOngoing(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
             .addAction(0, "Stop", stop)
-        OngoingActivity.Builder(applicationContext, NOTIFICATION_ID, builder)
-            .setStaticIcon(R.drawable.ic_bluetooth)
-            .setTouchIntent(open)
-            .build()
-            .apply(applicationContext)
         return builder.build()
     }
 }

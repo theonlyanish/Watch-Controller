@@ -170,9 +170,11 @@ zone from your own movements.
 **Tile**: add "Watch Controller" from the watch's tile list. It shows the connected computer
 and opens Media or Pointer; the mode used last is highlighted, and the launcher also reopens it.
 
-**Auto-off**: the link stops (and frees the watch's Bluetooth/battery) after 10 minutes with
-nothing sent while the app is closed, or 15 seconds after the watch leaves the wrist, including
-on the charger. Opening the app reconnects. The Computers screen shows battery used this session.
+**Only while in use**: the link to the computer exists only while the app is open, plus 30
+seconds after it closes, and stops 15 seconds after the watch leaves the wrist (including on the
+charger). Nothing stays on the watch face. Opening the app or tapping the tile reconnects in a
+second or two. Hands-free pointing keeps the screen on. The Computers screen shows battery used
+this session.
 
 ## Project layout
 

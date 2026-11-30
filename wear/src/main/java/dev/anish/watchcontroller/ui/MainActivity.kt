@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         HidLink.uiVisible = false
-        HidLink.touch() // the idle clock starts when the app leaves the screen
+        HidLink.touch() // the link stops APP_CLOSED_GRACE_MS from now unless the app returns
         super.onStop()
     }
 
@@ -174,7 +174,7 @@ private fun PermissionScreen(onGranted: () -> Unit) {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
         // Only CONNECT is essential. ADVERTISE is for "make discoverable", notifications for the
-        // ongoing activity chip; both degrade gracefully.
+        // link notification while the app is open; both degrade gracefully.
         val connect = result[Manifest.permission.BLUETOOTH_CONNECT] ?: true
         if (connect) onGranted()
     }

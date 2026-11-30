@@ -134,8 +134,11 @@ object Tunables {
 
     // ---- auto-off ----------------------------------------------------------------------------
 
-    /** Stop the link after this long with nothing sent and the app off screen. */
-    const val AUTO_OFF_IDLE_MS = 10 * 60_000L
+    /**
+     * Stop the link this long after the app leaves the screen. Long enough to survive a glance
+     * at a notification or a screen timeout, short enough that nothing lingers on the watch.
+     */
+    const val APP_CLOSED_GRACE_MS = 30_000L
 
     /** Stop the link once the watch has been off the wrist this long (strap adjustments pass). */
     const val OFF_WRIST_GRACE_MS = 15_000L
