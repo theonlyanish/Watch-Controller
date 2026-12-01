@@ -145,6 +145,13 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
         val next = flow.check(heading, SystemClock.elapsedRealtime(), here, spans) ?: return@LaunchedEffect
         hop = next
         hopStartedMs[0] = SystemClock.elapsedRealtime()
+        Log.i(
+            "Flow",
+            "hop start ${hostNames[here]} -> ${hostNames[next.target]} heading=%.0f enter=%s spans=%s".format(
+                heading, next.enterFrom,
+                spans.entries.joinToString { (a, s) -> "${hostNames[a]}[%.0f..%.0f]".format(s.left, s.right) },
+            ),
+        )
         haptics.click()
         HidLink.connect(next.target)
     }
@@ -160,8 +167,12 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
             }
             val pinnedMs = SystemClock.elapsedRealtime() - hopStartedMs[0]
             // Measurement log: `adb logcat -s Flow`. One line per hop, parsed by tools/hop-stats.ps1.
-            Log.i("Flow", "hop ok connected_ms=$connectedMs pinned_ms=$pinnedMs from=${h.enterFrom}")
+            Log.i(
+                "Flow",
+                "hop ok connected_ms=$connectedMs pinned_ms=$pinnedMs from=${h.enterFrom} to=${hostNames[h.target]}",
+            )
             haptics.tick()
+            flow.finished(SystemClock.elapsedRealtime())
             hop = null
         }
     }
@@ -169,6 +180,7 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
         if (hop != null) {
             delay(6_000) // the switch failed; stop waiting
             Log.i("Flow", "hop failed after_ms=${SystemClock.elapsedRealtime() - hopStartedMs[0]}")
+            flow.finished(SystemClock.elapsedRealtime())
             hop = null
         }
     }

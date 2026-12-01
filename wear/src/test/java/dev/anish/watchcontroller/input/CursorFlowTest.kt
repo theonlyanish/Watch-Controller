@@ -55,6 +55,27 @@ class CursorFlowTest {
         assertEquals("mac", f.check(15f, 2000, "pc", spans)!!.target)
     }
 
+    /** Spans saved on the watch: a narrow Mac on the left overlapping a wide desktop. */
+    @Test fun narrowOverlappingScreensEnterOnTheSideFacingTheOldScreen() {
+        val real = mapOf("mac" to ScreenSpan(142f, 158f), "desk" to ScreenSpan(155f, 201f))
+        // Leaving the desktop leftwards lands at 146, past the Mac's middle (150), but the cursor
+        // must still come in on the Mac's right edge, next to the desktop.
+        val toMac = flow().check(146f, 0, "desk", real)!!
+        assertEquals("mac", toMac.target)
+        assertEquals(Edge.RIGHT, toMac.enterFrom)
+        val toDesk = flow().check(166f, 0, "mac", real)!!
+        assertEquals("desk", toDesk.target)
+        assertEquals(Edge.LEFT, toDesk.enterFrom)
+    }
+
+    @Test fun cooldownRunsFromWhenTheHopFinished() {
+        val f = flow()
+        f.check(45f, 0, "mac", spans)!!
+        f.finished(3000) // the switch took 3 s
+        assertNull(f.check(15f, 3500, "pc", spans))
+        assertEquals("mac", f.check(15f, 4600, "pc", spans)!!.target)
+    }
+
     @Test fun noHopWithoutASpanForTheCurrentComputer() {
         assertNull(flow().check(45f, 0, "laptop", spans))
     }

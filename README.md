@@ -211,6 +211,21 @@ adb logcat -c
 .\tools\hop-stats.ps1
 ```
 
+The watch's default log buffer is small and its system services fill it within minutes, so
+for a long run stream the lines to a file as they arrive (`adb logcat -s Flow:I > flow.txt`)
+and pass it with `-LogFile flow.txt`.
+
+Measured on a Pixel Watch 4 switching between a Windows desktop and a MacBook Air, 20 hops:
+
+| Arm crosses the edge → | Median | p90 | Range |
+|---|---|---|---|
+| new computer connected | 2.5 s | 4.7 s | 1.6–5.3 s |
+| cursor pinned and usable | 3.0 s | 5.2 s | 2.1–5.8 s |
+
+19 of 20 hops succeeded (one timed out at 6 s). Reconnecting the Bluetooth host is the whole
+cost: arm detection is immediate, and pinning adds a steady 0.5 s. Connecting to the Mac
+(median 2.9 s) was slower than to the desktop (2.2 s).
+
 **Battery.** The Computers screen shows the session's battery use, also logged under `Battery`
 every 5 minutes (`adb logcat -s Battery`).
 
@@ -225,8 +240,9 @@ every 5 minutes (`adb logcat -s Battery`).
   on-screen buttons still work.
 - Point to switch uses the magnetometer, so directions are only repeatable from roughly where
   they were saved, and computers need to be at least about 50° apart as seen from there.
-- Cursor flow takes the length of a Bluetooth reconnect (about 1-2 s) to hop, and enters the new
-  screen at the right edge but not at the same height, since the watch can't see the cursor.
+- Cursor flow waits for a Bluetooth reconnect, about 3 s at the median (see Measuring it), and
+  enters the new screen at the right edge but not at the same height, since the watch can't see
+  the cursor.
 - The release build is signed with the debug key; it is not set up for Play Store distribution.
 
 ## License

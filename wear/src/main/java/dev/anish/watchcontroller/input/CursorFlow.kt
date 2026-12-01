@@ -43,6 +43,11 @@ data class ScreenSpan(val left: Float, val right: Float) {
  * Hops when the arm is [exitMarginDeg] past the current screen's span and within
  * [entrySlackDeg] of another's. Needing to be inside the target span gives hysteresis for free:
  * after a hop the arm is inside the new screen, so it has to leave it again to hop back.
+ *
+ * The cursor enters the new screen on the side facing the one it left: leaving past this
+ * screen's left edge enters the next one from its right. Going by where the arm lands in the
+ * target span instead gets it wrong for narrow or overlapping screens, where the arm can be past
+ * the target's middle by the time it has cleared the margin.
  */
 class CursorFlow(
     private val exitMarginDeg: Float,
@@ -63,6 +68,13 @@ class CursorFlow(
             ?.toPair() ?: return null
         if (span.inset(heading) < -entrySlackDeg) return null
         lastHopMs = nowMs
-        return Hop(target, span.nearerEdge(heading))
+        val exitedLeft = here.nearerEdge(heading) == Edge.LEFT
+        return Hop(target, if (exitedLeft) Edge.RIGHT else Edge.LEFT)
     }
+
+    /**
+     * Call when a hop has landed (or given up). The cooldown runs from here, so an arm that
+     * swung back while the switch was still connecting doesn't bounce straight back.
+     */
+    fun finished(nowMs: Long) { lastHopMs = nowMs }
 }
