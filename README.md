@@ -186,7 +186,33 @@ wear/src/main/java/dev/anish/watchcontroller/
   feedback/  haptics
   config/    tunables and per-wearer settings
   ui/        activity and screens
+tools/
+  fitts/          pointing test page (Fitts' law throughput)
+  hop-stats.ps1   cursor-flow hop timing from the watch's log
 ```
+
+## Measuring it
+
+**Pointing throughput.** [`tools/fitts/index.html`](tools/fitts/index.html) is a standard
+ISO 9241-9 ring test: click the highlighted circle as it alternates around a ring, over four
+distance and size combinations. It reports throughput in bits/s (effective-width method,
+Soukoreff & MacKenzie 2004), movement time and error rate, keeps every run for comparison, and
+exports CSVs. Serve it locally so the browser can keep results, e.g.
+`npx http-server tools/fitts`, then run it full screen once per device (watch, trackpad, mouse)
+on the same screen. On the watch, a tap click waits 0.25 s for a possible double tap, which
+counts against it; one-handed pinch mode avoids that.
+
+**Cursor-flow hop time.** Each hop logs, under the `Flow` tag, how long after the arm crossed the
+edge the new computer connected and the cursor was pinned. Clear the log, do about 20 hops, then
+summarise:
+
+```
+adb logcat -c
+.\tools\hop-stats.ps1
+```
+
+**Battery.** The Computers screen shows the session's battery use, also logged under `Battery`
+every 5 minutes (`adb logcat -s Battery`).
 
 ## Limitations
 

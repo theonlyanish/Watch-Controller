@@ -53,6 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import dev.anish.watchcontroller.input.SensorSource
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.LocalContext
 import dev.anish.watchcontroller.hid.HostStore
@@ -133,6 +134,8 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
         CursorFlow(Tunables.FLOW_EXIT_MARGIN_DEG, Tunables.FLOW_ENTRY_SLACK_DEG, Tunables.FLOW_COOLDOWN_MS)
     }
     var hop by remember { mutableStateOf<CursorFlow.Hop?>(null) }
+    // When the current hop started (elapsedRealtime ms), for the "Flow" timing log.
+    val hopStartedMs = remember { longArrayOf(0L) }
     LaunchedEffect(reading) {
         val heading = reading.degrees ?: return@LaunchedEffect
         val here = (state as? LinkState.Connected)?.host?.address ?: return@LaunchedEffect
@@ -141,6 +144,7 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
         if (!following || hop != null) return@LaunchedEffect
         val next = flow.check(heading, SystemClock.elapsedRealtime(), here, spans) ?: return@LaunchedEffect
         hop = next
+        hopStartedMs[0] = SystemClock.elapsedRealtime()
         haptics.click()
         HidLink.connect(next.target)
     }
@@ -148,17 +152,25 @@ fun PointerScreen(state: LinkState, sensors: SensorSource, onMedia: () -> Unit) 
     LaunchedEffect(state, hop) {
         val h = hop ?: return@LaunchedEffect
         if (state is LinkState.Connected && state.host.address == h.target) {
+            val connectedMs = SystemClock.elapsedRealtime() - hopStartedMs[0]
             delay(150) // let the host settle on the new link
             val dx = if (h.enterFrom == Edge.LEFT) -127 else 127
             withContext(Dispatchers.IO) {
                 repeat(Tunables.FLOW_PIN_REPORTS) { HidLink.mouse(0, dx, 0); delay(8) }
             }
+            val pinnedMs = SystemClock.elapsedRealtime() - hopStartedMs[0]
+            // Measurement log: `adb logcat -s Flow`. One line per hop, parsed by tools/hop-stats.ps1.
+            Log.i("Flow", "hop ok connected_ms=$connectedMs pinned_ms=$pinnedMs from=${h.enterFrom}")
             haptics.tick()
             hop = null
         }
     }
     LaunchedEffect(hop) {
-        if (hop != null) { delay(6_000); hop = null } // the switch failed; stop waiting
+        if (hop != null) {
+            delay(6_000) // the switch failed; stop waiting
+            Log.i("Flow", "hop failed after_ms=${SystemClock.elapsedRealtime() - hopStartedMs[0]}")
+            hop = null
+        }
     }
 
     val pinchConfig = rememberOneHandedGestureConfiguration(

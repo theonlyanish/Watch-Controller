@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pointing Test</title>
+<style>
+  :root {
+    --bg: #111418; --panel: #1b2027; --text: #e8eaed; --muted: #9aa3ad;
+    --target: #3a4250; --active: #4f9dff; --hit: #3ecf8e; --miss: #ff6b6b; --border: #2c333d;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  canvas { position: fixed; inset: 0; display: block; cursor: crosshair; }
+  .panel { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: 16px; overflow: auto; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 24px; max-width: 760px; width: 100%; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  h2 { font-size: 16px; margin: 20px 0 8px; }
+  p { margin: 6px 0; color: var(--muted); }
+  label { display: block; margin: 14px 0 4px; }
+  input[type=text] { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); font: inherit; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+  button { padding: 9px 16px; border-radius: 8px; border: 1px solid var(--border); background: #262d37;
+    color: var(--text); font: inherit; cursor: pointer; }
+  button.primary { background: var(--active); border-color: var(--active); color: #08111f; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 500; }
+  .hud { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); color: var(--muted);
+    font-size: 13px; pointer-events: none; }
+  .hidden { display: none; }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--muted); }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud hidden" id="hud"></div>
+
+<div class="panel" id="setup">
+  <div class="card">
+    <h1>Pointing test</h1>
+    <p>A Fitts' law test (ISO 9241-9 ring task). Click the highlighted circle as quickly and
+      accurately as you can. It moves to the opposite side of the ring each time. There are four
+      rounds of different sizes and distances, about 3 minutes in all.</p>
+    <p>Run it once per device (watch, trackpad, mouse) at the same screen and window size. Results
+      are kept in this browser so the runs can be compared.</p>
+    <p id="small" class="hidden" style="color: var(--miss)">The window is too small for full-size
+      targets, so everything is scaled down. Use full screen, or a larger window, and the same size
+      for every device.</p>
+    <label for="device">Device</label>
+    <input type="text" id="device" placeholder="e.g. Watch (hold), Trackpad, Mouse">
+    <label class="check"><input type="checkbox" id="practice" checked> Start with an unscored practice round</label>
+    <div class="row">
+      <button class="primary" id="start">Start</button>
+      <button id="fullscreen">Full screen</button>
+      <button id="showHistory">Results so far</button>
+    </div>
+  </div>
+</div>
+
+<div class="panel hidden" id="results">
+  <div class="card">
+    <h1 id="resultTitle">Results</h1>
+    <p id="resultSummary"></p>
+    <h2>By round</h2>
+    <table id="condTable"></table>
+    <h2>All runs</h2>
+    <table id="historyTable"></table>
+    <div class="row">
+      <button class="primary" id="again">New run</button>
+      <button id="csvRuns">Download summary CSV</button>
+      <button id="csvTrials">Download trials CSV</button>
+      <button id="clear">Clear history</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---- Test design -------------------------------------------------------------------------
+// Amplitude (ring diameter) and target width in CSS px, before scaling to the window.
+const AMPLITUDES = [300, 600];
+const WIDTHS = [30, 60];
+const TARGETS = 15;          // per round; odd, so stepping by (N+1)/2 alternates sides
+const PRACTICE_TARGETS = 9;
+const STORE = "pointing-test-runs";
+
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+const $ = id => document.getElementById(id);
+
+let rounds = [];        // [{a, w, practice}]
+let roundIndex = 0;
+let seq = 0;            // selections made in this round
+let targetIndex = 0;
+let lastClick = null;   // {x, y, t} of the previous selection
+let flash = null;       // {x, y, hit, until}
+let trials = [];        // scored trials of this run
+let scale = 1;
+let device = "";
+
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = innerWidth * dpr; canvas.height = innerHeight * dpr;
+  canvas.style.width = innerWidth + "px"; canvas.style.height = innerHeight + "px";
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // Shrink everything together if the largest ring doesn't fit, keeping every ID the same.
+  const room = Math.min(innerWidth, innerHeight) - 80;
+  scale = Math.max(0.2, Math.min(1, room / (Math.max(...AMPLITUDES) + Math.max(...WIDTHS))));
+  $("small").classList.toggle("hidden", scale >= 1);
+  draw();
+}
+
+function round() { return rounds[roundIndex]; }
+
+function targetPos(i, r = round()) {
+  const cx = innerWidth / 2, cy = innerHeight / 2;
+  const radius = r.a * scale / 2;
+  const angle = -Math.PI / 2 + i * 2 * Math.PI / TARGETS;
+  return { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle) };
+}
+
+function draw() {
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
+  const r = round();
+  if (!r) return;
+  const rad = r.w * scale / 2;
+  for (let i = 0; i < TARGETS; i++) {
+    const p = targetPos(i);
+    ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, 2 * Math.PI);
+    ctx.fillStyle = i === targetIndex ? "#4f9dff" : "#3a4250";
+    ctx.fill();
+  }
+  if (flash && performance.now() < flash.until) {
+    ctx.beginPath(); ctx.arc(flash.x, flash.y, 4, 0, 2 * Math.PI);
+    ctx.fillStyle = flash.hit ? "#3ecf8e" : "#ff6b6b"; ctx.fill();
+  }
+}
+
+function updateHud() {
+  const r = round();
+  const total = rounds.filter(x => !x.practice).length;
+  const n = rounds.slice(0, roundIndex + 1).filter(x => !x.practice).length;
+  $("hud").textContent = r.practice
+    ? `Practice: ${seq} / ${PRACTICE_TARGETS}`
+    : `Round ${n} of ${total}: ${seq} / ${TARGETS}` + (seq === 0 ? "  (first click starts the round)" : "");
+}
+
+function start() {
+  device = $("device").value.trim() || "Unnamed device";
+  rounds = shuffle(AMPLITUDES.flatMap(a => WIDTHS.map(w => ({ a, w, practice: false }))));
+  if ($("practice").checked) rounds.unshift({ a: AMPLITUDES[0], w: WIDTHS[1], practice: true });
+  roundIndex = 0; trials = [];
+  beginRound();
+  $("setup").classList.add("hidden"); $("results").classList.add("hidden"); $("hud").classList.remove("hidden");
+  resize();
+}
+
+function beginRound() { seq = 0; targetIndex = 0; lastClick = null; updateHud(); draw(); }
+
+canvas.addEventListener("pointerdown", e => {
+  if (e.button !== 0 || !round()) return;
+  const r = round();
+  const t = performance.now();
+  const target = targetPos(targetIndex);
+  const hit = Math.hypot(e.clientX - target.x, e.clientY - target.y) <= r.w * scale / 2;
+  flash = { x: e.clientX, y: e.clientY, hit, until: t + 250 };
+
+  // The first selection of a round only starts the clock; every later one is a trial.
+  if (lastClick && !r.practice) {
+    const from = targetPos((targetIndex - (TARGETS + 1) / 2 + TARGETS) % TARGETS);
+    trials.push({
+      device, a: r.a, w: r.w, scale, seq,
+      fromX: from.x, fromY: from.y, toX: target.x, toY: target.y,
+      selX: e.clientX, selY: e.clientY, ms: t - lastClick.t, hit,
+    });
+  }
+  lastClick = { x: e.clientX, y: e.clientY, t };
+  seq++;
+  targetIndex = (targetIndex + (TARGETS + 1) / 2) % TARGETS;
+
+  const limit = r.practice ? PRACTICE_TARGETS : TARGETS + 1; // +1: the starting click isn't a trial
+  if (seq >= limit) {
+    roundIndex++;
+    if (roundIndex >= rounds.length) { finish(); return; }
+    beginRound();
+  }
+  updateHud(); draw();
+  setTimeout(draw, 260);
+});
+
+// ---- Analysis (effective-width method, Soukoreff & MacKenzie 2004) --------------------------
+function mean(v) { return v.reduce((s, x) => s + x, 0) / v.length; }
+function sd(v) { const m = mean(v); return Math.sqrt(v.reduce((s, x) => s + (x - m) ** 2, 0) / (v.length - 1)); }
+
+function analyse(ts) {
+  const byCond = new Map();
+  for (const t of ts) {
+    const k = `${t.a}x${t.w}`;
+    if (!byCond.has(k)) byCond.set(k, []);
+    byCond.get(k).push(t);
+  }
+  const conds = [...byCond.values()].map(list => {
+    // Signed overshoot along the task axis (from previous target to this one), in unscaled px.
+    const dx = [], ae = [];
+    for (const t of list) {
+      const a = Math.hypot(t.toX - t.fromX, t.toY - t.fromY);
+      const b = Math.hypot(t.selX - t.toX, t.selY - t.toY);
+      const c = Math.hypot(t.selX - t.fromX, t.selY - t.fromY);
+      const d = (c * c - b * b - a * a) / (2 * a);
+      dx.push(d / t.scale); ae.push((a + d) / t.scale);
+    }
+    const We = 4.133 * sd(dx), Ae = mean(ae);
+    const IDe = Math.log2(Ae / We + 1);
+    const MT = mean(list.map(t => t.ms));
+    return {
+      a: list[0].a, w: list[0].w, id: Math.log2(list[0].a / list[0].w + 1),
+      IDe, We, MT, TP: IDe / (MT / 1000),
+      errors: 100 * list.filter(t => !t.hit).length / list.length, n: list.length,
+    };
+  }).sort((x, y) => x.id - y.id);
+  return {
+    conds,
+    TP: mean(conds.map(c => c.TP)),
+    MT: mean(conds.map(c => c.MT)),
+    errors: mean(conds.map(c => c.errors)),
+  };
+}
+
+function loadRuns() { try { return JSON.parse(localStorage.getItem(STORE)) || []; } catch { return []; } }
+function saveRuns(runs) { try { localStorage.setItem(STORE, JSON.stringify(runs)); } catch {} }
+
+function finish() {
+  $("hud").classList.add("hidden");
+  rounds = []; draw();
+  const res = analyse(trials);
+  const runs = loadRuns();
+  runs.push({ device, date: new Date().toISOString(), TP: res.TP, MT: res.MT, errors: res.errors,
+    conds: res.conds, trials, screen: `${innerWidth}x${innerHeight}`, scale });
+  saveRuns(runs);
+  showResults(runs.length - 1);
+}
+
+const f = (x, d = 2) => Number(x).toFixed(d);
+
+function showResults(runIndex) {
+  const runs = loadRuns();
+  const run = runs[runIndex];
+  $("setup").classList.add("hidden"); $("results").classList.remove("hidden");
+  if (run) {
+    $("resultTitle").textContent = `Results: ${run.device}`;
+    $("resultSummary").textContent =
+      `Throughput ${f(run.TP)} bits/s, mean movement time ${f(run.MT, 0)} ms, error rate ${f(run.errors, 1)}%.`;
+    $("condTable").innerHTML = "<tr><th>Distance × width (px)</th><th>ID</th><th>IDe</th><th>Time (ms)</th><th>Errors</th><th>TP (bits/s)</th></tr>" +
+      run.conds.map(c => `<tr><td>${c.a} × ${c.w}</td><td>${f(c.id)}</td><td>${f(c.IDe)}</td><td>${f(c.MT, 0)}</td><td>${f(c.errors, 1)}%</td><td>${f(c.TP)}</td></tr>`).join("");
+  } else {
+    $("resultTitle").textContent = "Results so far";
+    $("resultSummary").textContent = runs.length ? "" : "No runs yet.";
+    $("condTable").innerHTML = "";
+  }
+  $("historyTable").innerHTML = "<tr><th>Device</th><th>Date</th><th>TP (bits/s)</th><th>Time (ms)</th><th>Errors</th></tr>" +
+    runs.map(r => `<tr><td>${escapeHtml(r.device)}</td><td>${r.date.slice(0, 16).replace("T", " ")}</td><td>${f(r.TP)}</td><td>${f(r.MT, 0)}</td><td>${f(r.errors, 1)}%</td></tr>`).join("");
+}
+
+function escapeHtml(s) { return s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function download(name, rows) {
+  const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+$("start").onclick = start;
+$("again").onclick = () => { $("results").classList.add("hidden"); $("setup").classList.remove("hidden"); };
+$("showHistory").onclick = () => showResults(-1);
+$("fullscreen").onclick = () => document.documentElement.requestFullscreen?.().catch(() => {});
+$("clear").onclick = () => { if (confirm("Delete all saved runs?")) { saveRuns([]); showResults(-1); } };
+$("csvRuns").onclick = () => download("pointing-runs.csv", [
+  ["device", "date", "screen", "throughput_bits_s", "movement_ms", "error_pct",
+   ...AMPLITUDES.flatMap(a => WIDTHS.map(w => `tp_${a}x${w}`))],
+  ...loadRuns().map(r => [r.device, r.date, r.screen, f(r.TP, 3), f(r.MT, 1), f(r.errors, 2),
+    ...AMPLITUDES.flatMap(a => WIDTHS.map(w => { const c = r.conds.find(c => c.a === a && c.w === w); return c ? f(c.TP, 3) : ""; }))]),
+]);
+$("csvTrials").onclick = () => download("pointing-trials.csv", [
+  ["device", "date", "amplitude", "width", "seq", "ms", "hit", "from_x", "from_y", "to_x", "to_y", "sel_x", "sel_y", "scale"],
+  ...loadRuns().flatMap(r => r.trials.map(t => [t.device, r.date, t.a, t.w, t.seq, f(t.ms, 1), t.hit ? 1 : 0,
+    f(t.fromX, 1), f(t.fromY, 1), f(t.toX, 1), f(t.toY, 1), f(t.selX, 1), f(t.selY, 1), f(t.scale, 4)])),
+]);
+addEventListener("resize", resize);
+resize();
+</script>
+</body>
+</html>
